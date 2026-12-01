@@ -25,6 +25,7 @@ import BillEditModal from './BillEditModal';
 import RentBillModal from './RentBillModal';
 import { adjustmentsTotal } from '../../shared/billAdjustments';
 import type { BillAdjustment } from '../../types';
+import type { InvoiceHeader } from '../../shared/invoiceTemplate';
 import MonthlyReport from './MonthlyReport';
 import jsPDF from 'jspdf';
 import { toPng } from 'html-to-image';
@@ -52,6 +53,8 @@ interface SummaryProps {
     onUpgrade?: () => void;
     /** Add extra charges / discounts and a note to a bill; omitted when this account may not edit bills. */
     onEditBillExtras?: (billId: string, adjustments: BillAdjustment[], note: string, dueDate?: string | null) => Promise<void>;
+    /** Change one bill's own invoice header (title, issuer, footer…); omitted when this account may not edit bills. */
+    onEditBillHeader?: (billId: string, header: InvoiceHeader | null) => Promise<void>;
     /** Issue rent-only bills (no meters) for units with no bill this month; omitted when this account may not. */
     onCreateRentBills?: (items: { room: Room; rent: number; prorate?: MonthlyBill['rent_prorate'] }[], month: string) => Promise<{ created: number; skipped: number }>;
     unitName?: string;
@@ -72,10 +75,12 @@ export default function Summary({
     canSendBills = true,
     onUpgrade,
     onEditBillExtras,
+    onEditBillHeader,
     onCreateRentBills,
     unitName = 'ห้อง',
 }: SummaryProps) {
     const [editingBillId, setEditingBillId] = useState<string | null>(null);
+    const [editFocusHeader, setEditFocusHeader] = useState(false);
     const [issuingRent, setIssuingRent] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
     const [isSending, setIsSending] = useState(false);
@@ -787,7 +792,17 @@ export default function Summary({
                 const live = monthBills.find(b => b.id === editingBillId);
                 if (!live) return null;
                 const autoDue = resolveDueDate({ ...live, due_date: null }, billCustomization, rooms.find(r => r.id === live.room_id));
-                return <BillEditModal bill={live} onSave={onEditBillExtras} onClose={() => setEditingBillId(null)} autoDue={autoDue} />;
+                const liveRoom = rooms.find(r => r.id === live.room_id);
+                return (
+                    <BillEditModal
+                        bill={live} onSave={onEditBillExtras} autoDue={autoDue}
+                        onSaveHeader={onEditBillHeader}
+                        template={billCustomization?.invoice_template}
+                        issuer={issuerFor(billCustomization, liveRoom?.building_name)}
+                        focusHeader={editFocusHeader}
+                        onClose={() => { setEditingBillId(null); setEditFocusHeader(false); }}
+                    />
+                );
             })()}
 
             {/* Invoice Modal */}
@@ -813,8 +828,13 @@ export default function Summary({
                                 {LANGUAGE_OPTIONS.map(o => <option key={o.code} value={o.code}>{o.flag} {o.nativeName}</option>)}
                             </select>
                             {onEditBillExtras && (
-                                <button type="button" className="doc-viewer-btn" onClick={() => { setEditingBillId(selectedBill.id); closeBill(); }} title="แก้ไขบิล">
+                                <button type="button" className="doc-viewer-btn" onClick={() => { setEditFocusHeader(false); setEditingBillId(selectedBill.id); closeBill(); }} title="แก้ไขบิล">
                                     <Pencil size={16} /> <span className="doc-viewer-label">แก้ไขบิล</span>
+                                </button>
+                            )}
+                            {onEditBillExtras && onEditBillHeader && !selectedBill.is_locked && (
+                                <button type="button" className="doc-viewer-btn" onClick={() => { setEditFocusHeader(true); setEditingBillId(selectedBill.id); closeBill(); }} title="แก้หัวใบแจ้งหนี้ของบิลนี้ (ชื่อเอกสาร ผู้ออกบิล ข้อความท้าย)">
+                                    <FileText size={16} /> <span className="doc-viewer-label">แก้หัวบิล</span>
                                 </button>
                             )}
                             {canSendBills && uid && buildingId && config.dorm_code && (
@@ -843,6 +863,7 @@ export default function Summary({
                             payTo={payTo}
                             lang={lang}
                             secondLang={second}
+                            template={billCustomization?.invoice_template}
                         />
                     </DocumentViewer>
                 );

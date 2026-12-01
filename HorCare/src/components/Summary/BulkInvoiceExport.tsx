@@ -270,6 +270,7 @@ export default function BulkInvoiceExport({ bills, rooms, config, payTo, uid, bu
                   payTo={payTo}
                   lang={langOf(b)}
                   secondLang={secondLang}
+                  template={bc?.invoice_template}
                 />
               </div>
             );

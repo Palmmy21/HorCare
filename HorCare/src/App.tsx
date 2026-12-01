@@ -2,7 +2,7 @@ import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } fro
 import {
   LayoutDashboard, Home, FileText, Send, Settings as SettingsIcon,
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpenCheck, BookOpen, KeyRound, Wallet,
-  ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, CreditCard, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText,
+  ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, CreditCard, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
 } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -53,6 +53,7 @@ import toast from 'react-hot-toast';
 // Heavy pages — lazy loaded so their chunks (jsPDF, html2canvas, Stripe, etc.)
 // are downloaded only when the user first navigates to them
 const Summary         = lazy(() => import('./components/Summary/Summary'));
+const InvoiceTemplatePage = lazy(() => import('./components/Summary/InvoiceTemplatePage'));
 const DocumentArchive = lazy(() => import('./components/DocumentArchive/DocumentArchive'));
 const ManualPage      = lazy(() => import('./components/Manual/ManualPage'));
 const PaymentsPage    = lazy(() => import('./components/Payments/PaymentsPage'));
@@ -116,9 +117,9 @@ function PageLoader({ fullScreen = false }: { fullScreen?: boolean }) {
 
 
 /** Screens that follow the chosen building (ตึก) of the property. */
-const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'archives', 'payments', 'parcels'];
+const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'invoices', 'archives', 'payments', 'parcels'];
 
-const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
+const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
 type ViewMode = (typeof VIEW_MODES)[number];
 const isViewMode = (v: unknown): v is ViewMode => typeof v === 'string' && (VIEW_MODES as readonly string[]).includes(v);
 const OPS_TABS: OpsTab[] = ['maintenance', 'cleaning', 'team', 'vendors', 'stock', 'assets', 'expenses', 'fines', 'common_fees'];
@@ -502,6 +503,7 @@ function App() {
     deleteBill,
     updateBillPayment,
     updateBillExtras,
+    updateBillHeader,
     createRentBills,
     addFine,
     updateFine,
@@ -634,6 +636,7 @@ function App() {
     { id: 'leasing' as ViewMode, icon: KeyRound, label: 'ปล่อยเช่า' },
     { id: 'accounting' as ViewMode, icon: BookOpenCheck, label: 'ภาพรวมการเงิน' },
     { id: 'summary'     as ViewMode, icon: Send,            label: 'ออกบิล & ส่งบิล' },
+    { id: 'invoices'    as ViewMode, icon: ReceiptText,     label: 'ใบแจ้งหนี้' },
     { id: 'archives'    as ViewMode, icon: Archive,         label: 'คลังเอกสาร' },
     { id: 'parcels'     as ViewMode, icon: Package,         label: 'พัสดุ' },
     ...(terms.isMarket ? [{ id: 'market' as ViewMode, icon: Store, label: 'ตลาด & ตรวจยอด' }] : []),
@@ -1608,8 +1611,22 @@ function App() {
             canSendBills={staffPermissions === null || staffPermissions.includes(SEND_BILLS_PERMISSION)}
             onUpgrade={() => setCurrentView('pricing')}
             onEditBillExtras={staffPermissions === null || staffPermissions.includes('payment.update') ? updateBillExtras : undefined}
+            onEditBillHeader={staffPermissions === null || staffPermissions.includes('payment.update') ? updateBillHeader : undefined}
             onCreateRentBills={collectionStyle === 'monthly' && (staffPermissions === null || staffPermissions.includes('meter.record')) ? createRentBills : undefined}
             unitName={terms.unitName}
+          />
+        )}
+
+        {currentView === 'invoices' && (
+          <InvoiceTemplatePage
+            config={config}
+            bills={scopedBills}
+            rooms={scopedRooms}
+            currentMonth={currentMonth}
+            onSaveConfig={saveConfig}
+            uid={orgUid}
+            buildingId={activeBuildingId ?? undefined}
+            canEdit={staffPermissions === null || staffPermissions.includes('property.update')}
           />
         )}
 

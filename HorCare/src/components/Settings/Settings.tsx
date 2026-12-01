@@ -434,6 +434,8 @@ export default function Settings(props: SettingsProps) {
                 ...(dormLogo ? { dorm_logo: dormLogo } : {}),
                 // details of buildings that still exist; one not loaded here (rooms unknown) keeps what was saved
                 ...((issuers => (issuers ? { place_issuers: issuers } : {}))(rooms ? cleanPlaceIssuers(placeIssuers, places) : config.bill_customization?.place_issuers)),
+                // the invoice template is edited on its own page (เรียกเก็บและรับเงิน → ใบแจ้งหนี้); kept as it is here
+                ...(config.bill_customization?.invoice_template ? { invoice_template: config.bill_customization.invoice_template } : {}),
                 // legacy PromptPay values stay until they are moved onto a bank account (Payments → receiving accounts)
                 ...(config.bill_customization?.promptpay_number ? { promptpay_number: config.bill_customization.promptpay_number, promptpay_name: config.bill_customization.promptpay_name ?? '' } : {}),
             },

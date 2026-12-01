@@ -99,6 +99,8 @@ export interface BillCustomization {
   secondary_language?: BillLanguage; // ภาษาที่สองเมื่อเปิดโหมด 2 ภาษา (default: 'en')
   /** Name / address / phone on the bill per building of the branch (src/shared/billIssuer.ts); empty = the branch's own. */
   place_issuers?: Record<string, import('../shared/billIssuer.js').PlaceIssuer>;
+  /** แม่แบบใบแจ้งหนี้: หัวเอกสาร สี และส่วนที่แสดง (เรียกเก็บและรับเงิน → ใบแจ้งหนี้; src/shared/invoiceTemplate.ts) */
+  invoice_template?: import('../shared/invoiceTemplate.js').InvoiceTemplate;
 }
 
 export interface MarketConfig {
@@ -254,6 +256,8 @@ export interface MonthlyBill {
   adjustments?: BillAdjustment[];
   /** Note printed on the bill for the tenant. */
   bill_note?: string;
+  /** This bill's own invoice header (title, issuer, footer…); empty fields follow the template (shared/invoiceTemplate.ts). */
+  invoice_header?: import('../shared/invoiceTemplate.js').InvoiceHeader | null;
   /** 'YYYY-MM-DD' — due date set on this bill by hand; unset = worked out from the issue date (shared/billDue.ts). */
   due_date?: string | null;
   /** Issued without meter readings (rent + fees only); recording the meters later turns it into a normal bill. */

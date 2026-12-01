@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react';
 import { QRCodeCanvas } from 'qrcode.react';
 import './documents.css';
 import horcareLogo from '../../assets/horcare_logo.png';
@@ -11,6 +12,7 @@ import { invoiceLines, invoiceNumber, type InvoiceLine } from '../../shared/invo
 import { thaiLongDate, type DocIssuer } from './docFormat';
 import { fill, invoiceText, type InvoiceText } from './invoiceText';
 import { useOwnerSignatureCtx } from '../ESignature/OwnerSignatureContext';
+import { resolveInvoiceLayout, type InvoiceTemplate } from '../../shared/invoiceTemplate';
 
 const money = (n: number) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
@@ -31,8 +33,10 @@ const monthName = (month: string, t: InvoiceText) =>
  * readings, total in figures and words, how to pay (Thai QR with the amount), and a PAID stamp once settled.
  *
  * Worded in the tenant's language; with `secondLang` (the property's bilingual mode) every label carries both.
+ * The property's template and the bill's own header (shared/invoiceTemplate.ts) may replace the header, the footer,
+ * the colour and hide parts of the page.
  */
-export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName, due, room, payTo, lang = 'th', secondLang }: {
+export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName, due, room, payTo, lang = 'th', secondLang, template }: {
   bill: MonthlyBill;
   issuer: DocIssuer;
   tenantName?: string;
@@ -46,6 +50,8 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
   payTo?: PayAccount | null;
   lang?: BillLanguage;
   secondLang?: BillLanguage | null;
+  /** the property's invoice template (BillCustomization.invoice_template) */
+  template?: InvoiceTemplate | null;
 }) {
   const saved = useOwnerSignatureCtx();
   const signImg = issuer.signature || saved?.image;
@@ -57,6 +63,8 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
     t2 ? `${fill(t[k], v)} / ${fill(t2[k], v)}` : fill(t[k], v);
   const unit = lang === 'th' && unitWord ? unitWord : t.unit;
 
+  const layout = resolveInvoiceLayout(template, bill.invoice_header, issuer);
+  const { show, accent } = layout;
   const lines = invoiceLines(bill);
   const total = Number(bill.total_bill) || 0;
   const paid = bill.payment_status === 'paid';
@@ -64,31 +72,33 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
   let qr: string | null = null;
   if (!paid && payTo && total > 0) { try { qr = paymentQrPayload(payTo, total); } catch { qr = null; } }
   const bank = payTo ? bankByCode(payTo.bank_code) : undefined;
-  const thaiWords = lang === 'th' || secondLang === 'th';
+  const thaiWords = show.show_amount_words && (lang === 'th' || secondLang === 'th');
   const no = invoiceNumber(bill);
   const dueNote = billFooterNote(bill, due, room, lang, !!t2, secondLang ?? undefined);
 
   const lineLabel = (l: InvoiceLine) => (l.kind === 'fee' || l.kind === 'adjustment' ? l.label : L(l.kind));
   const lineNote = (l: InvoiceLine) =>
-    l.from !== undefined && l.to !== undefined ? fill(t.meter, { from: l.from, to: l.to })
+    l.from !== undefined && l.to !== undefined ? (show.show_meter ? fill(t.meter, { from: l.from, to: l.to }) : undefined)
       : l.days && l.of ? fill(t.prorate, { days: l.days, of: l.of }) : undefined;
 
   return (
     <>
-      <header className="doc-head doc-block">
+      <header className="doc-head doc-block" style={{ borderBottomColor: accent }}>
         <div className="doc-issuer">
-          <img className="doc-logo" src={issuer.logo || horcareLogo} alt="" />
+          {show.show_logo && <img className="doc-logo" src={issuer.logo || horcareLogo} alt="" />}
           <div style={{ minWidth: 0 }}>
-            <div className="doc-issuer-name">{issuer.name || 'HorCare'}</div>
-            {issuer.address && <div className="doc-issuer-line">{issuer.address}</div>}
-            {issuer.phone && <div className="doc-issuer-line">โทร. / Tel. {issuer.phone}</div>}
+            <div className="doc-issuer-name">{layout.issuer.name || 'HorCare'}</div>
+            {layout.issuer.address && <div className="doc-issuer-line" style={{ whiteSpace: 'pre-line' }}>{layout.issuer.address}</div>}
+            {layout.issuer.phone && <div className="doc-issuer-line">โทร. / Tel. {layout.issuer.phone}</div>}
+            {layout.issuer.tax_id && <div className="doc-issuer-line">เลขประจำตัวผู้เสียภาษี / Tax ID <span className="doc-num">{layout.issuer.tax_id}</span></div>}
           </div>
         </div>
         <div className="doc-head-side">
-          <div className="doc-kind">{t.title}</div>
-          <div className="doc-kind-en">{t2 ? t2.title : lang === 'th' ? 'Invoice' : 'ใบแจ้งหนี้'}</div>
+          <div className="doc-kind" style={{ color: accent }}>{layout.title || t.title}</div>
+          <div className="doc-kind-en">{layout.subtitle || (t2 ? t2.title : lang === 'th' ? 'Invoice' : 'ใบแจ้งหนี้')}</div>
         </div>
       </header>
+      {layout.header_note && <div className="doc-head-note doc-block">{layout.header_note}</div>}
 
       <div className="doc-meta doc-block">
         <div className="doc-box">
@@ -142,7 +152,7 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
         <table className="doc-sum">
           <tbody>
             <tr><td>{fill(t.items_total, { n: lines.length })}</td><td className="r doc-num">{money(total)}</td></tr>
-            <tr className="grand"><td>{L('grand_total')}</td><td className="r doc-num">฿{money(total)}</td></tr>
+            <tr className="grand" style={{ '--doc-accent': accent } as CSSProperties}><td>{L('grand_total')}</td><td className="r doc-num">฿{money(total)}</td></tr>
           </tbody>
         </table>
       </div>
@@ -162,7 +172,7 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
           </div>
           <span className="doc-stamp">{t.stamp}<span className="doc-stamp-sub">{lang === 'en' ? 'ชำระแล้ว' : 'PAID'}</span></span>
         </div>
-      ) : payTo ? (
+      ) : payTo && show.show_payment ? (
         <div className="doc-pay doc-block">
           <div>
             <div className="doc-box-label">{L('channel')}</div>
@@ -176,18 +186,18 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
         </div>
       ) : null}
 
-      <div className="doc-signs doc-signs--compact doc-block">
+      {show.show_signature && <div className="doc-signs doc-signs--compact doc-block">
         <div />
         <div className="doc-sign">
           <div className="doc-sign-img">{signImg && <img src={signImg} alt="ลายมือชื่อผู้ออกเอกสาร" />}</div>
           <div className="doc-sign-line" />
-          <div className="doc-sign-name">( {signName || issuer.name || 'HorCare'} )</div>
-          <div className="doc-sign-role">{L('issuer_role')}</div>
+          <div className="doc-sign-name">( {signName || layout.issuer.name || 'HorCare'} )</div>
+          <div className="doc-sign-role">{layout.signer_role || L('issuer_role')}</div>
         </div>
-      </div>
+      </div>}
 
       <footer className="doc-foot doc-foot--compact doc-block">
-        <span>{t.footer}</span>
+        <span style={{ whiteSpace: 'pre-line' }}>{layout.footer || t.footer}</span>
         <span className="doc-code">{no}</span>
       </footer>
     </>

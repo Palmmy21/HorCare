@@ -9,6 +9,7 @@ import { defaultRentType } from '../utils/workspaceTerminology';
 import type { DormConfig, Room, MonthlyBill, UserProfile, Fine, CommonFee, BillAdjustment } from '../types';
 import { getCurrentMonth, calculateFullBill, getEffectiveRates, getNextMonth, getPreviousMonth, rentForRecalc, rentOnlyAmounts, roomFees } from '../utils/calculations';
 import { adjustmentsTotal } from '../shared/billAdjustments';
+import { cleanInvoiceHeader, type InvoiceHeader } from '../shared/invoiceTemplate';
 
 // How many months of bills the realtime listener keeps in memory, anchored on the
 // selected month. Bounds reads + memory regardless of how long a dorm has existed —
@@ -552,6 +553,23 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         });
     }, [userPath]);
 
+    /**
+     * One bill's own invoice header (แก้ไขบิล → หัวใบแจ้งหนี้). Wording only — no amount changes — so a paid bill may
+     * still have its header fixed; a closed month's bill keeps what was sent. null clears it (back to the template).
+     */
+    const updateBillHeader = useCallback(async (billId: string, header: InvoiceHeader | null) => {
+        if (!userPath) return;
+        const ref = doc(db, userPath, 'bills', billId);
+        const clean = cleanInvoiceHeader(header) ?? null;
+        await runTransaction(db, async tx => {
+            const snap = await tx.get(ref);
+            if (!snap.exists()) throw new Error('bill_not_found');
+            if ((snap.data() as MonthlyBill).is_locked) throw new Error('bill_locked');
+            tx.update(ref, { invoice_header: clean, updated_at: new Date().toISOString() });
+        });
+        logActivity({ action: 'UPDATE', resourceType: 'bill', resourceId: billId, resourceLabel: `Bill ${billId}`, after: { invoice_header: clean }, note: 'invoice header edited' });
+    }, [userPath]);
+
     // Partial update of payment fields (manual confirm / undo from PaymentsPage)
     const updateBillPayment = useCallback(async (billId: string, fields: Partial<MonthlyBill>) => {
         if (!userPath) return;
@@ -761,6 +779,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         deleteBill,
         updateBillPayment,
         updateBillExtras,
+        updateBillHeader,
         createRentBills,
         getBillForRoom,
         getBillsForMonth,

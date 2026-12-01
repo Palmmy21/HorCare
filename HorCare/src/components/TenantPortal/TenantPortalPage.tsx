@@ -453,7 +453,7 @@ function BillCard({ bill, defaultOpen, payTo, onChanged, lang, invoice }: {
           onClose={() => setShowInvoice(false)}
           allowImage
         >
-          <InvoiceDocument bill={bill} issuer={invoice.issuer} tenantName={invoice.tenantName} unitWord={invoice.unitWord} placeName={invoice.placeName} due={invoice.due} room={invoice.room} payTo={payTo} lang={lang} secondLang={invoice.secondLang} />
+          <InvoiceDocument bill={bill} issuer={invoice.issuer} tenantName={invoice.tenantName} unitWord={invoice.unitWord} placeName={invoice.placeName} due={invoice.due} room={invoice.room} payTo={payTo} lang={lang} secondLang={invoice.secondLang} template={invoice.due?.invoice_template} />
         </DocumentViewer>
       )}
 

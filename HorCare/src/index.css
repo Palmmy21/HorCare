@@ -6882,3 +6882,37 @@ html.dark .pt-option.is-on .pt-check { color: var(--color-white); }
 @media (max-width: 560px) { .mk-seg { grid-template-columns: 1fr; } }
 /* a heading with its description beside an icon / pill: no rule between the two */
 .pt-head .settings-title, .mk-head .settings-title { border-bottom: none; padding-bottom: 0; }
+
+/* ===== ใบแจ้งหนี้: header fields (template page and แก้ไขบิล) ===== */
+.ih-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--space-3); }
+.ih-field { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.ih-field .form-label { margin: 0; font-size: 0.8125rem; }
+.ih-wide { grid-column: 1 / -1; }
+.ih-field textarea { resize: vertical; }
+@media (max-width: 480px) { .ih-grid { grid-template-columns: 1fr; } }
+
+/* ===== เรียกเก็บและรับเงิน → ใบแจ้งหนี้ (template) ===== */
+.it-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: var(--space-4); margin-bottom: var(--space-5); }
+.it-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.it-layout { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); gap: var(--space-5); align-items: start; }
+.it-form { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; }
+.it-card { padding: var(--space-5); }
+.it-title { margin: 0 0 var(--space-3); font-size: 0.9375rem; font-weight: 600; color: var(--color-gray-900); }
+.it-colors { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.it-swatch { width: 32px; height: 32px; border-radius: 999px; border: 2px solid var(--color-white); box-shadow: 0 0 0 1px var(--color-gray-300); cursor: pointer; }
+.it-swatch.is-on { box-shadow: 0 0 0 2px var(--color-primary); }
+.it-swatch:disabled { cursor: default; }
+.it-custom-color { display: inline-flex; align-items: center; gap: 0.375rem; font-size: 0.8125rem; color: var(--color-gray-600); }
+.it-custom-color input { width: 36px; height: 32px; padding: 0; border: 1px solid var(--color-gray-200); border-radius: var(--radius-md); background: none; cursor: pointer; }
+.it-switches { display: flex; flex-direction: column; gap: var(--space-2); }
+.it-switch { display: flex; align-items: flex-start; gap: var(--space-2); min-height: 40px; cursor: pointer; font-size: 0.875rem; color: var(--color-gray-800); }
+.it-switch input { margin-top: 0.25rem; width: 18px; height: 18px; flex: none; }
+.it-switch span { display: flex; flex-direction: column; }
+.it-switch small { font-size: 0.75rem; color: var(--color-gray-500); }
+.it-preview { position: sticky; top: var(--space-4); min-width: 0; }
+.it-preview-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); margin-bottom: var(--space-2); font-size: 0.8125rem; color: var(--color-gray-600); }
+.it-lang { width: auto; min-height: 36px; padding-top: 0; padding-bottom: 0; }
+@media (max-width: 1024px) {
+  .it-layout { grid-template-columns: 1fr; }
+  .it-preview { position: static; }
+}

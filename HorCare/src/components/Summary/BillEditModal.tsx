@@ -1,11 +1,13 @@
-import { useState } from 'react';
-import { Loader2, Minus, Pencil, Plus, Trash2, X, Zap, Droplets, Home, Building2, Lock, AlertTriangle } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Loader2, Minus, Pencil, Plus, Trash2, X, Zap, Droplets, Home, Building2, Lock, AlertTriangle, FileText } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import type { MonthlyBill } from '../../types';
 import { formatCurrency } from '../../utils/calculations';
 import { ADJUSTMENT_PRESETS, baseTotal, cleanAdjustments } from '../../shared/billAdjustments';
 import { isIsoDay } from '../../shared/billDue';
 import { formatBillDate } from '../../utils/i18n/billTranslations';
+import { cleanInvoiceHeader, resolveInvoiceLayout, type InvoiceHeader, type InvoiceTemplate } from '../../shared/invoiceTemplate';
+import InvoiceHeaderFields from './InvoiceHeaderFields';
 
 interface Row { id?: string; label: string; amount: string; sign: 1 | -1 }
 
@@ -14,8 +16,18 @@ interface Props {
     onSave: (billId: string, adjustments: { id: string; label: string; amount: number }[], note: string, dueDate?: string | null) => Promise<void>;
     /** The due date the settings give this bill ('YYYY-MM-DD'), shown when the bill has none of its own. */
     autoDue?: string;
+    /** Saves this bill's own invoice header (null = back to the template). Without it the header section is hidden. */
+    onSaveHeader?: (billId: string, header: InvoiceHeader | null) => Promise<void>;
+    /** what prints when a header field is left empty: the property's template and its details */
+    template?: InvoiceTemplate | null;
+    issuer?: { name?: string; address?: string; phone?: string };
+    /** open with the header section in view (the invoice's "แก้หัวบิล" button) */
+    focusHeader?: boolean;
     onClose: () => void;
 }
+
+const sameHeader = (a?: InvoiceHeader | null, b?: InvoiceHeader | null) =>
+    JSON.stringify(cleanInvoiceHeader(a) ?? null) === JSON.stringify(cleanInvoiceHeader(b) ?? null);
 
 const rowsOf = (bill: MonthlyBill): Row[] =>
     (bill.adjustments ?? []).map(a => ({ id: a.id, label: a.label, amount: String(Math.abs(a.amount)), sign: a.amount < 0 ? -1 : 1 }));
@@ -24,10 +36,13 @@ const rowsOf = (bill: MonthlyBill): Row[] =>
  * Edit one bill from สรุปยอด: the meter, rent and fee lines stay as calculated; the owner adds extra charges or
  * discounts and a note, and sees the new total before saving. The tenant sees these lines on every bill copy.
  */
-export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props) {
+export default function BillEditModal({ bill, onSave, onClose, autoDue, onSaveHeader, template, issuer, focusHeader }: Props) {
     const [rows, setRows] = useState<Row[]>(() => (bill.adjustments?.length ? rowsOf(bill) : [{ label: '', amount: '', sign: 1 }]));
     const [note, setNote] = useState(bill.bill_note ?? '');
     const [dueDate, setDueDate] = useState(isIsoDay(bill.due_date) ? bill.due_date : '');
+    const [header, setHeader] = useState<InvoiceHeader>(() => ({ ...(bill.invoice_header ?? {}) }));
+    const headerRef = useRef<HTMLElement>(null);
+    useEffect(() => { if (focusHeader) headerRef.current?.scrollIntoView({ block: 'start' }); }, [focusHeader]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
 
@@ -38,6 +53,17 @@ export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props)
     const locked = bill.is_locked;
     const paid = bill.payment_status === 'paid' || bill.payment_status === 'pending';
     const readOnly = locked || paid;
+    // the header is wording only: a paid bill may still have it fixed, a closed month keeps what was sent
+    const headerEditable = !!onSaveHeader && !locked;
+    const headerChanged = !sameHeader(header, bill.invoice_header);
+    const canSave = !readOnly || (headerEditable && headerChanged);
+    const fallback = resolveInvoiceLayout(template, null, issuer);
+    const placeholders = {
+        title: fallback.title || 'ใบแจ้งหนี้', subtitle: fallback.subtitle || 'Invoice',
+        issuer_name: fallback.issuer.name || 'HorCare', issuer_address: fallback.issuer.address || 'ไม่แสดง',
+        issuer_phone: fallback.issuer.phone || 'ไม่แสดง', tax_id: fallback.issuer.tax_id || 'ไม่แสดง',
+        header_note: fallback.header_note || 'ไม่แสดง', footer: fallback.footer || 'ข้อความมาตรฐานของระบบ',
+    };
 
     const setRow = (i: number, patch: Partial<Row>) => setRows(rs => rs.map((r, j) => (j === i ? { ...r, ...patch } : r)));
     const addRow = (label = '', sign: 1 | -1 = 1) => setRows(rs => {
@@ -48,11 +74,12 @@ export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props)
     });
 
     const save = async () => {
-        if (!checked.ok) { setError(checked.error); return; }
+        if (!readOnly && !checked.ok) { setError(checked.error); return; }
         setBusy(true);
         setError(null);
         try {
-            await onSave(bill.id, checked.adjustments, note.trim().slice(0, 300), isIsoDay(dueDate) ? dueDate : null);
+            if (!readOnly && checked.ok) await onSave(bill.id, checked.adjustments, note.trim().slice(0, 300), isIsoDay(dueDate) ? dueDate : null);
+            if (headerEditable && headerChanged) await onSaveHeader!(bill.id, cleanInvoiceHeader(header) ?? null);
             toast.success(`บันทึกบิลห้อง ${bill.room_number} แล้ว`);
             onClose();
         } catch (err) {
@@ -83,7 +110,7 @@ export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props)
                     {readOnly && (
                         <p className="be-notice">
                             {locked ? <><Lock size={15} aria-hidden /> เดือนนี้ปิดยอดแล้ว ปลดล็อกเดือนในหน้านี้ก่อนจึงจะแก้บิลได้</>
-                                : <><AlertTriangle size={15} aria-hidden /> บิลนี้ชำระแล้วหรือมีสลิปรอตรวจ แก้ยอดไม่ได้ ถ้าต้องเก็บเพิ่มให้ใส่ในบิลเดือนถัดไป</>}
+                                : <><AlertTriangle size={15} aria-hidden /> บิลนี้ชำระแล้วหรือมีสลิปรอตรวจ แก้ยอดไม่ได้ ถ้าต้องเก็บเพิ่มให้ใส่ในบิลเดือนถัดไป{headerEditable ? ' (ยังแก้หัวใบแจ้งหนี้ได้)' : ''}</>}
                         </p>
                     )}
 
@@ -149,6 +176,19 @@ export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props)
                         </p>
                     </section>
 
+                    {onSaveHeader && (
+                        <section ref={headerRef}>
+                            <h3 className="be-section" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><FileText size={14} aria-hidden /> หัวใบแจ้งหนี้ของบิลนี้</h3>
+                            <InvoiceHeaderFields idPrefix="be-ih" value={header} onChange={setHeader} placeholders={placeholders} disabled={!headerEditable} />
+                            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                                <p className="be-hint" style={{ flex: 1 }}>เว้นว่าง = ใช้ตามแม่แบบใบแจ้งหนี้ (เรียกเก็บและรับเงิน → ใบแจ้งหนี้) · ข้อความสีจางคือสิ่งที่จะพิมพ์</p>
+                                {headerEditable && cleanInvoiceHeader(header) && (
+                                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setHeader({})}>ใช้ตามแม่แบบ</button>
+                                )}
+                            </div>
+                        </section>
+                    )}
+
                     <div className="be-total">
                         <div><span>ยอดตามมิเตอร์และค่าเช่า</span><span className="mono">{formatCurrency(base)}</span></div>
                         {extra !== 0 && <div><span>{extra > 0 ? 'ค่าใช้จ่ายเพิ่มเติม' : 'ส่วนลด'}</span><span className="mono">{extra > 0 ? '+' : '−'}{formatCurrency(Math.abs(extra))}</span></div>}
@@ -162,8 +202,8 @@ export default function BillEditModal({ bill, onSave, onClose, autoDue }: Props)
 
                 <div className="modal-footer">
                     <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>ยกเลิก</button>
-                    {!readOnly && (
-                        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || !checked.ok}>
+                    {(!readOnly || headerEditable) && (
+                        <button type="button" className="btn btn-primary" onClick={() => void save()} disabled={busy || !canSave || (!readOnly && !checked.ok)}>
                             {busy && <Loader2 size={16} className="pp-spin" aria-hidden />} บันทึกบิล
                         </button>
                     )}

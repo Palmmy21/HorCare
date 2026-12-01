@@ -11,6 +11,8 @@ export const VIEW_PERMISSIONS: Record<string, Permission[] | null | 'owner'> = {
   collections: ['collections.read', 'booking.read'],
   recording: ['meter.record', 'meter.read'],
   summary: ['finance.read'],
+  // the invoice template: anyone who sees the bills may look; saving it needs property.update (Firestore rules)
+  invoices: ['finance.read', 'property.update'],
   tenants: ['tenant.read'],
   maintenance: ['work_order.read', 'work_order.create'],
   cleaning: ['work_order.read', 'work_order.create'],
