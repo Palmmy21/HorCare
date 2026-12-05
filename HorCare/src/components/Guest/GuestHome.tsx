@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Sparkles, LogIn, Gauge, Send, ScanLine, Map as MapIcon, BookOpenCheck, Users, Wrench, Package, Eye } from 'lucide-react';
+import { Sparkles, LogIn, Gauge, ReceiptText, ScanLine, Map as MapIcon, BarChart3, Users, Wrench, Package, Eye, Crown } from 'lucide-react';
 import Dashboard from '../Dashboard/Dashboard';
 import { getCurrentMonth } from '../../utils/calculations';
 import { TRIAL_DAYS } from '../../shared/trial';
@@ -15,13 +15,13 @@ interface GuestHomeProps {
 
 const MODULES = [
     { icon: Gauge, label: 'จดมิเตอร์ + AI อ่านเลข' },
-    { icon: Send, label: 'ส่งบิลทาง LINE' },
+    { icon: ReceiptText, label: 'ออกบิล & ส่งทาง LINE' },
     { icon: ScanLine, label: 'ตรวจสลิปอัตโนมัติ' },
-    { icon: MapIcon, label: 'ผังห้อง 2D/3D' },
-    { icon: Users, label: 'ผู้เช่าและสัญญา' },
-    { icon: Wrench, label: 'แจ้งซ่อม' },
-    { icon: Package, label: 'พัสดุ' },
-    { icon: BookOpenCheck, label: 'บัญชีและงบ' },
+    { icon: MapIcon, label: 'ผังอาคาร 2D / 3D' },
+    { icon: Users, label: 'ทะเบียนผู้เช่า & สัญญา' },
+    { icon: Wrench, label: 'แจ้งซ่อม & งานแม่บ้าน' },
+    { icon: Package, label: 'รับแจ้งพัสดุ' },
+    { icon: BarChart3, label: 'รายงานการเงิน & บัญชี' },
 ];
 
 /**
@@ -42,7 +42,9 @@ export default function GuestHome({ onStartTrial, onLogin, onPricing }: GuestHom
                     <span className="guest-demo-tag"><Eye size={12} aria-hidden /> ตัวอย่าง</span>
                 </div>
                 <nav className="guest-actions">
-                    <button type="button" className="btn btn-ghost btn-sm guest-pricing" onClick={onPricing}>แพ็กเกจ</button>
+                    <button type="button" className="btn btn-ghost btn-sm guest-pricing" onClick={onPricing}>
+                        <Crown size={15} aria-hidden /> แพ็กเกจ
+                    </button>
                     <button type="button" className="btn btn-secondary btn-sm" onClick={onLogin}>
                         <LogIn size={16} aria-hidden /> เข้าสู่ระบบ
                     </button>
@@ -70,7 +72,7 @@ export default function GuestHome({ onStartTrial, onLogin, onPricing }: GuestHom
                     {MODULES.map(({ icon: Icon, label }) => (
                         <li key={label}>
                             <button type="button" className="guest-module" onClick={ask(label)}>
-                                <Icon size={18} aria-hidden /> {label}
+                                <Icon size={17} strokeWidth={1.85} color="var(--color-primary, #0A6CC2)" aria-hidden /> {label}
                             </button>
                         </li>
                     ))}

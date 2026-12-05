@@ -1,7 +1,12 @@
 import { useState, useRef, useEffect, useMemo } from 'react';
 import { cleanPlaceIssuers, type PlaceIssuer } from '../../shared/billIssuer';
 import { wingsOf } from '../../shared/wings';
-import { Save, Zap, Droplets, Home, Lock, Eye, EyeOff, Check, Building2, Trees, Hotel, LayoutGrid, FileText, BarChart3, Settings as SettingsIcon, AlertTriangle, Palette, Sun, Moon, Monitor, MessageCircle, Copy, RefreshCw, Share2, QrCode, ExternalLink, ImageIcon, Trash2, Bell, BellOff, BellRing, Mail, ShieldCheck, Printer, Lightbulb, CheckCircle2, Globe, Upload, Store, Plus, Clock, X } from 'lucide-react';
+import { Save, Zap, Droplets, Home, Lock, Eye, EyeOff, Check, Building2, Trees, Hotel, LayoutGrid, FileText, BarChart3, Settings as SettingsIcon, AlertTriangle, Palette, Sun, Moon, Monitor, MessageCircle, Copy, RefreshCw, Share2, QrCode, ExternalLink, ImageIcon, Trash2, Bell, BellOff, BellRing, Mail, ShieldCheck, Printer, Lightbulb, CheckCircle2, Globe, Upload, Store, Plus, Clock, X, Landmark } from 'lucide-react';
+import { useBankAccounts } from '../../hooks/useBankAccounts';
+import BankAccountsModal from '../Payments/BankAccountsModal';
+import BankLogo from '../Payments/BankLogo';
+import { maskAccountNumber } from '../../shared/banks';
+import { maskPromptPayId } from '../../shared/thaiQr';
 import { usePushNotification } from '../../hooks/usePushNotification';
 import { QRCodeCanvas } from 'qrcode.react';
 import { updatePassword, reauthenticateWithCredential, EmailAuthProvider } from 'firebase/auth';
@@ -81,6 +86,9 @@ interface SettingsProps {
     buildingId?: string;
     /** Open on this tab (the branch page's account menu opens on 'account'). */
     initialTab?: 'general' | 'billing' | 'contract' | 'integrations' | 'account';
+    /** Open the receiving bank accounts / PromptPay modal immediately (e.g. from QuickStart). */
+    openBankModal?: boolean;
+    onBankModalHandled?: () => void;
 }
 
 /** What the place is, grouped by how it collects money. The choice sets the words (ห้อง / แผง, ผู้เช่า / ผู้ค้า) and how bills are made. */
@@ -126,6 +134,22 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; desc: string; icon: typeo
 export default function Settings(props: SettingsProps) {
     const { config, onSaveConfig, mode, onSetMode, emailVerified, userEmail, onSendVerifyEmail, onRefreshEmailVerified, isPaid = false, onUpgrade, uid, buildingId, rooms } = props;
     const [activeTab, setActiveTab] = useState<SettingsTab>(props.initialTab ?? 'general');
+    const [showBankModal, setShowBankModal] = useState(false);
+    const { accounts: bankAccounts, activeAccounts: activeBankAccounts, loading: bankAccountsLoading } = useBankAccounts(uid ?? null, buildingId ?? null);
+    const canManageBankAccounts = !!uid && auth.currentUser?.uid === uid;
+    const primaryBankAccount = activeBankAccounts.find(a => a.is_default) ?? activeBankAccounts[0] ?? null;
+
+    useEffect(() => {
+        if (props.initialTab) setActiveTab(props.initialTab);
+    }, [props.initialTab]);
+
+    useEffect(() => {
+        if (props.openBankModal) {
+            setActiveTab('billing');
+            setShowBankModal(true);
+            props.onBankModalHandled?.();
+        }
+    }, [props.openBankModal]); // eslint-disable-line react-hooks/exhaustive-deps
     const [formData, setFormData] = useState({
         building_type: config.building_type || 'dormitory',
         electricity_rate: config.electricity_rate,
@@ -1287,8 +1311,73 @@ export default function Settings(props: SettingsProps) {
                     </div>
                 )}
 
-                <div className="form-group" style={{ background: 'rgba(10, 108, 194,0.08)', border: '1px solid rgba(10, 108, 194,0.25)', borderRadius: 12, padding: '0.75rem 1rem', fontSize: '0.875rem', lineHeight: 1.5 }}>
-                    <strong>QR สำหรับรับเงินในบิล</strong> สร้างจากบัญชีรับเงินหลักของสถานที่นี้ ตั้งค่าได้ที่หน้า <em>การชำระเงิน → บัญชีรับเงิน</em> (ใส่เลข PromptPay เบอร์โทรหรือเลขบัตรประชาชนที่บัญชีนั้นได้)
+                <div className="form-group" style={{
+                    background: 'var(--color-gray-50, #F4F7FB)',
+                    border: '1px solid var(--color-gray-200, #DCE5EF)',
+                    borderRadius: '12px',
+                    padding: '1rem 1.125rem',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '1rem',
+                    flexWrap: 'wrap',
+                }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1, minWidth: '220px' }}>
+                        {primaryBankAccount ? (
+                            <BankLogo short={primaryBankAccount.bank_short} size={38} />
+                        ) : (
+                            <div style={{
+                                width: 38, height: 38, borderRadius: '8px',
+                                background: 'var(--color-warning-ultra-light, rgba(245, 158, 46, 0.14))',
+                                display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
+                            }}>
+                                <Landmark size={18} color="var(--color-warning, #C2410C)" />
+                            </div>
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                                <strong style={{ fontSize: '0.875rem', color: 'var(--color-gray-900, #102A43)' }}>
+                                    บัญชีรับเงิน & QR พร้อมเพย์บนบิล
+                                </strong>
+                                {primaryBankAccount ? (
+                                    <span style={{
+                                        fontSize: '0.75rem', fontWeight: 500, padding: '2px 8px', borderRadius: '6px',
+                                        background: 'var(--color-success-ultra-light, rgba(21, 128, 61, 0.09))',
+                                        color: 'var(--color-success, #15803D)',
+                                    }}>
+                                        ตั้งค่าแล้ว ({activeBankAccounts.length} บัญชี)
+                                    </span>
+                                ) : (
+                                    <span style={{
+                                        fontSize: '0.75rem', fontWeight: 500, padding: '2px 8px', borderRadius: '6px',
+                                        background: 'var(--color-warning-ultra-light, rgba(245, 158, 46, 0.14))',
+                                        color: 'var(--color-warning, #C2410C)',
+                                    }}>
+                                        ยังไม่ได้เพิ่มบัญชี
+                                    </span>
+                                )}
+                            </div>
+                            <div style={{ fontSize: '0.8125rem', color: 'var(--color-gray-600, #3E5872)', marginTop: '0.2rem', fontVariantNumeric: 'tabular-nums' }}>
+                                {primaryBankAccount ? (
+                                    <>
+                                        {primaryBankAccount.account_name} · เลขบัญชี {maskAccountNumber(primaryBankAccount.account_number)}
+                                        {primaryBankAccount.promptpay_id ? ` · พร้อมเพย์ ${maskPromptPayId(primaryBankAccount.promptpay_id)}` : ''}
+                                    </>
+                                ) : (
+                                    'เพิ่มบัญชีธนาคารหรือเลขพร้อมเพย์ เพื่อให้บิลแสดง QR สแกนจ่ายและใช้ตรวจสลิปอัตโนมัติ'
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                    {uid && buildingId && (
+                        <button
+                            type="button"
+                            className={primaryBankAccount ? 'btn btn-outline btn-sm' : 'btn btn-primary btn-sm'}
+                            onClick={() => setShowBankModal(true)}
+                        >
+                            <Landmark size={15} /> {primaryBankAccount ? 'จัดการบัญชีรับเงิน' : 'เพิ่มบัญชี / พร้อมเพย์'}
+                        </button>
+                    )}
                 </div>
 
                 <div className="settings-grid">
@@ -2369,6 +2458,17 @@ export default function Settings(props: SettingsProps) {
             )}
             </div>
             </div>
+            {showBankModal && uid && buildingId && (
+                <BankAccountsModal
+                    ownerUid={uid}
+                    buildingId={buildingId}
+                    accounts={bankAccounts}
+                    loading={bankAccountsLoading}
+                    canManage={canManageBankAccounts}
+                    legacyPromptPay={config.bill_customization?.promptpay_number ?? null}
+                    onClose={() => setShowBankModal(false)}
+                />
+            )}
         </div>
     );
 }

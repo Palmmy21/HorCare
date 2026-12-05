@@ -119,10 +119,13 @@ export async function loadCharges(owner: string, bld: string, code?: string): Pr
         throw e;
     }
 }
-export async function loadBuilding(owner: string, bld: string, code?: string) {
+export async function loadBuilding(owner: string, bld: string, code?: string, opts?: { minMonth?: string }) {
     const base = bldBase(owner, bld);
+    const billsQuery = opts?.minMonth
+        ? db.collection(`${base}/bills`).where('month', '>=', opts.minMonth)
+        : db.collection(`${base}/bills`);
     const [bills, fines, pays, tenants] = await Promise.all([
-        db.collection(`${base}/bills`).get(), db.collection(`${base}/fines`).get(), db.collection(`${base}/payments`).get(), db.collection(`${base}/tenants`).get(),
+        billsQuery.get(), db.collection(`${base}/fines`).get(), db.collection(`${base}/payments`).get(), db.collection(`${base}/tenants`).get(),
     ]);
     const tenantOf = new Map(tenants.docs.map(t => [t.id, t.data() as { full_name?: string; phone?: string }]));
     const docs: ReceivableDoc[] = [];

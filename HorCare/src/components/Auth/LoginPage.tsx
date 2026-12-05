@@ -260,13 +260,13 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
                     <p className="login-subtitle">บริหารอสังหาริมทรัพย์ให้เช่าอย่างมืออาชีพ</p>
                     <div style={{
                         display: 'inline-flex', alignItems: 'center', gap: '0.5rem',
-                        background: 'rgba(34, 163, 90,0.12)', border: '1px solid rgba(34, 163, 90,0.28)',
+                        background: 'var(--color-success-ultra-light, rgba(21, 128, 61, 0.09))', border: '1px solid rgba(21, 128, 61, 0.22)',
                         borderRadius: '999px', padding: '0.3rem 0.9rem', marginTop: '0.4rem',
-                        fontSize: '0.78rem', fontWeight: 700, color: '#15803D',
+                        fontSize: '0.78rem', fontWeight: 600, color: 'var(--color-success, #15803D)',
                     }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><CheckCircle2 size={12} /> ใช้ฟรี</span>
-                        <span style={{ opacity: 0.4 }}>|</span>
-                        <span>เพิ่ม LINE ส่งบิล ฿399/เดือน</span>
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><CheckCircle2 size={12} /> ทดลองใช้ Pro ฟรี {TRIAL_DAYS} วัน</span>
+                        <span style={{ opacity: 0.35 }}>|</span>
+                        <span>เริ่มต้น ฿149/เดือน</span>
                     </div>
                 </div>
 
@@ -314,7 +314,18 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
 
                 {/* Form */}
                 {mode === 'register' ? (
-                    <RegisterWizard onRegister={onRegister} error={error} clearError={clearError} />
+                    <RegisterWizard
+                        onRegister={async (regEmail, regPassword, regName, initialBuilding) => {
+                            try {
+                                if (!localStorage.getItem('horcare_pending_plan')) {
+                                    localStorage.setItem(START_TRIAL_KEY, '1');
+                                }
+                            } catch { /* storage blocked */ }
+                            await onRegister(regEmail, regPassword, regName, initialBuilding);
+                        }}
+                        error={error}
+                        clearError={clearError}
+                    />
                 ) : mode === 'maid' ? (
                     <form onSubmit={handleMaidSubmit} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                         <div style={{ background: 'rgba(10, 108, 194, 0.08)', border: '1px solid rgba(10, 108, 194, 0.25)', borderRadius: 10, padding: '0.75rem 0.875rem', fontSize: '0.825rem', color: 'var(--color-primary, #0a6cc2)', lineHeight: 1.4 }}>
@@ -517,32 +528,33 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
                 {mode === 'register' && localStorage.getItem('horcare_pending_plan') && (
                     <div style={{
                         marginTop: '0.75rem',
-                        background: 'rgba(15, 76, 129,0.12)',
-                        border: '1px solid rgba(15, 76, 129,0.35)',
-                        borderRadius: '10px',
+                        background: 'var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08))',
+                        border: '1px solid var(--color-gray-200, #DCE5EF)',
+                        borderRadius: '8px',
                         padding: '0.6rem 0.875rem',
                         display: 'flex',
                         alignItems: 'center',
                         gap: '0.5rem',
-                        fontSize: '0.82rem',
-                        color: '#CFE2F6',
+                        fontSize: '0.8125rem',
+                        fontWeight: 500,
+                        color: 'var(--color-primary, #0A6CC2)',
                     }}>
                         <Zap size={14} style={{ flexShrink: 0 }} />
-                        สมัครแล้วจะพาไปหน้าชำระเงินทันที
+                        สมัครเสร็จแล้วระบบจะพาไปหน้าชำระเงินทันที
                     </div>
                 )}
-                {mode === 'register' && !localStorage.getItem('horcare_pending_plan') && localStorage.getItem(START_TRIAL_KEY) && (
+                {mode === 'register' && !localStorage.getItem('horcare_pending_plan') && (
                     <div className="login-trial-note">
                         <Sparkles size={14} aria-hidden />
-                        สมัครแล้วเริ่มทดลองใช้ HorCare Pro ฟรี {TRIAL_DAYS} วันทันที ใช้ได้ทุกฟีเจอร์
+                        สมัครแล้วรับสิทธิ์ทดลองใช้ HorCare Pro ฟรี {TRIAL_DAYS} วันทันที ครบทุกฟีเจอร์ ไม่ต้องผูกบัตร
                     </div>
                 )}
 
                 {/* Features */}
                 {mode === 'login' && (
                     <div className="login-features">
-                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Smartphone size={16} /> จดมิเตอร์ & ออกบิลอัตโนมัติ</div>
-                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Zap size={16} /> LINE ส่งบิล ฿399/เดือน</div>
+                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Smartphone size={16} /> จดมิเตอร์ & ออกบิลไว</div>
+                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Zap size={16} /> ส่งบิล LINE เริ่ม ฿149/ด.</div>
                         <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Cloud size={16} /> ข้อมูลปลอดภัยบน Cloud</div>
                     </div>
                 )}

@@ -44,9 +44,12 @@ export async function autoPostCharges(owner: string, buildingId: string, who: { 
         const nowIso = new Date().toISOString();
         const to = thDate(nowIso);
         const from = thDate(new Date(Date.now() - 120 * DAY_MS).toISOString());
+        const minEntryDate = thDate(new Date(Date.now() - 240 * DAY_MS).toISOString());
         const { docs, payments } = await loadCharges(owner, buildingId, ledger.property_codes[buildingId]);
         const base = `users/${owner}/ledgers/${ledger.id}`;
-        const entries = (await db.collection(`${base}/entries`).get()).docs.map(d => d.data() as JournalEntry);
+        const entriesSnap = await db.collection(`${base}/entries`).where('date', '>=', minEntryDate).get();
+        const entries = entriesSnap.docs.map(d => d.data() as JournalEntry);
+        const existingIds = new Set(entriesSnap.docs.map(d => d.id));
 
         let posted = 0;
         const problems: string[] = [];
@@ -60,8 +63,7 @@ export async function autoPostCharges(owner: string, buildingId: string, who: { 
             for (const v of result.vouchers) {
                 if (isLocked(v.voucher_date, ledger.locked_through)) { problems.push(`${v.doc_ref}: งวดบัญชีวันที่ ${v.voucher_date} ปิดแล้ว`); continue; }
                 const id = entryId(ledger.id, v.key);
-                const ref = db.doc(`${base}/entries/${id}`);
-                if ((await ref.get()).exists) continue;
+                if (existingIds.has(id)) continue;
                 const lines = voucherToLines(v);
                 const issues = validateEntryLines(lines, ledger.accounts);
                 if (issues.length) { problems.push(`${v.doc_ref}: ${issues[0].message}`); continue; }
@@ -70,9 +72,16 @@ export async function autoPostCharges(owner: string, buildingId: string, who: { 
                     memo: v.kind === 'invoice' ? `ตั้งลูกหนี้ ${v.room_number}` : `รับชำระ ${v.room_number}`, lines, total_satang: v.total_dr_satang,
                     sources: v.sources, posted_at: nowIso, posted_by: who.uid, posted_by_name: who.displayName,
                 };
-                await ref.set(entry);
-                entries.push(entry);
-                posted++;
+                try {
+                    await db.doc(`${base}/entries/${id}`).create(entry);
+                    existingIds.add(id);
+                    entries.push(entry);
+                    posted++;
+                } catch (err) {
+                    const code = (err as { code?: number | string })?.code;
+                    if (code === 6 || code === '6' || code === 'already-exists') { existingIds.add(id); continue; }
+                    throw err;
+                }
             }
         }
         await note(posted, problems);
@@ -101,7 +110,7 @@ export interface BuildingAutoPostResult {
 const addDays = (date: string, days: number) => new Date(Date.parse(`${date}T00:00:00Z`) + days * DAY_MS).toISOString().slice(0, 10);
 
 /** Post everything new for the ledger that holds this building. Returns null when there is none / it is off. */
-export async function autoPostBuilding(owner: string, buildingId: string, now = new Date()): Promise<BuildingAutoPostResult | null> {
+export async function autoPostBuilding(owner: string, buildingId: string, now = new Date(), opts?: { onlyBuilding?: boolean }): Promise<BuildingAutoPostResult | null> {
     const ledgers = (await db.collection(`users/${owner}/ledgers`).get()).docs.map(d => d.data() as Ledger & { options: { auto_post?: boolean } });
     const l = ledgers.find(x => x.property_ids?.includes(buildingId));
     if (!l || l.options?.auto_post === false) return null;
@@ -116,9 +125,15 @@ export async function autoPostBuilding(owner: string, buildingId: string, now = 
         let from = addDays(today, -LOOKBACK_DAYS);
         if (l.locked_through && l.locked_through >= from) from = addDays(l.locked_through, 1);
         if (from <= today) {
-            const loaded = await Promise.all(l.property_ids.map(b => loadBuilding(owner, b, l.property_codes?.[b])));
+            // Keep a generous 210-day buffer for bills paid late while avoiding unbounded multi-year reads on every slip.
+            const minMonth = addDays(from, -120).slice(0, 7);
+            const minEntryDate = addDays(from, -120);
+            const targetBuildings = opts?.onlyBuilding ? [buildingId] : l.property_ids;
+            const loaded = await Promise.all(targetBuildings.map(b => loadBuilding(owner, b, l.property_codes?.[b], { minMonth })));
             const entriesCol = db.collection(`${`users/${owner}/ledgers/${l.id}`}/entries`);
-            const entries = (await entriesCol.get()).docs.map(d => d.data() as JournalEntry);
+            const entriesSnap = await entriesCol.where('date', '>=', minEntryDate).get();
+            const entries = entriesSnap.docs.map(d => d.data() as JournalEntry);
+            const existingIds = new Set(entriesSnap.docs.map(d => d.id));
             for (const kind of ['invoice', 'receipt'] as VoucherKind[]) {
                 const run = buildVouchers({
                     profile: postingProfile(l), kind, from, to: today,
@@ -128,8 +143,7 @@ export async function autoPostBuilding(owner: string, buildingId: string, now = 
                 for (const v of run.vouchers) {
                     if (isLocked(v.voucher_date, l.locked_through)) continue;
                     const id = entryId(l.id, v.key);
-                    const ref = db.doc(`${`users/${owner}/ledgers/${l.id}`}/entries/${id}`);
-                    if ((await ref.get()).exists) { result.skipped++; continue; }
+                    if (existingIds.has(id)) { result.skipped++; continue; }
                     const lines = voucherToLines(v);
                     const issues = validateEntryLines(lines, l.accounts);
                     if (issues.length) { result.problems.push(`${v.doc_ref}: ${issues[0].message}`); continue; }
@@ -138,9 +152,16 @@ export async function autoPostBuilding(owner: string, buildingId: string, now = 
                         memo: v.kind === 'invoice' ? `ตั้งลูกหนี้ ${v.room_number}` : `รับชำระ ${v.room_number}`, lines, total_satang: v.total_dr_satang,
                         sources: v.sources, posted_at: nowIso, posted_by: 'system', posted_by_name: 'ลงบัญชีอัตโนมัติ',
                     };
-                    await ref.set(entry);
-                    entries.push(entry);
-                    result.posted++;
+                    try {
+                        await db.doc(`${`users/${owner}/ledgers/${l.id}`}/entries/${id}`).create(entry);
+                        existingIds.add(id);
+                        entries.push(entry);
+                        result.posted++;
+                    } catch (err) {
+                        const code = (err as { code?: number | string })?.code;
+                        if (code === 6 || code === '6' || code === 'already-exists') { existingIds.add(id); result.skipped++; continue; }
+                        throw err;
+                    }
                 }
             }
         }
@@ -151,10 +172,10 @@ export async function autoPostBuilding(owner: string, buildingId: string, now = 
     return result;
 }
 
-/** For payment flows: post in the background of the request, never failing it. */
+/** For payment flows: post only the active building in the background of the request, never failing it. */
 export async function autoPostSafe(owner: string, buildingId: string): Promise<void> {
     try {
-        await autoPostBuilding(owner, buildingId);
+        await autoPostBuilding(owner, buildingId, new Date(), { onlyBuilding: true });
     } catch (e) {
         console.error('[auto-post]', owner, buildingId, (e as Error).message);
     }

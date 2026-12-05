@@ -1,4 +1,5 @@
 import { useState, useRef, useMemo } from 'react';
+import toast from 'react-hot-toast';
 import { Download, Printer, Archive, Lock } from 'lucide-react';
 import type { MonthlyBill, DormConfig, Room } from '../../types';
 import { formatCurrency, formatMonthThai, getCurrentMonth, getPreviousMonth, getEffectiveRates } from '../../utils/calculations';
@@ -76,7 +77,7 @@ export default function DocumentArchive({ bills, rooms, config, isPaid, onUpgrad
                     await generatePDFFromElement(hiddenReportRef.current, `HorCare_MonthlyReport_${month}.pdf`);
                 } catch (e) {
                     console.error("PDF generation error", e);
-                    alert("เกิดข้อผิดพลาดในการสร้าง PDF");
+                    toast.error("เกิดข้อผิดพลาดในการสร้าง PDF");
                 }
             }
             setIsExporting(null);

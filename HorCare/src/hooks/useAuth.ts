@@ -99,16 +99,24 @@ export function useAuth() {
             const cred = await createUserWithEmailAndPassword(auth, email, password);
             await updateProfile(cred.user, { displayName });
 
-            // ส่งอีเมลยืนยันผ่าน Resend (ไม่ตกสแปม) — best-effort ถ้าพลาดก็ให้สมัครต่อได้
+            // ส่งอีเมลยืนยันผ่าน Resend ก่อน — หากยังไม่ได้ตั้งค่าโดเมนหรือส่งไม่ผ่าน ให้ถอยกลับไปใช้ Firebase Auth ฟรีทันที
             try {
                 const idToken = await cred.user.getIdToken();
-                await fetch('/api/send-verify-email', {
+                const verifyRes = await fetch('/api/send-verify-email', {
                     method: 'POST',
                     headers: { 'Authorization': `Bearer ${idToken}`, 'Content-Type': 'application/json' },
                 });
+                if (!verifyRes.ok && verifyRes.status !== 429) {
+                    await sendEmailVerification(cred.user);
+                }
                 localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
             } catch (e) {
-                console.warn('send-verify-email on register failed:', (e as Error).message);
+                try {
+                    await sendEmailVerification(cred.user);
+                    localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
+                } catch (fbErr) {
+                    console.warn('send-verify-email fallback on register failed:', (fbErr as Error).message || (e as Error).message);
+                }
             }
 
             // Create user profile in Firestore — free plan, no expiry
@@ -204,27 +212,34 @@ export function useAuth() {
         setProfile(null);
     }, []);
 
-    // ส่งอีเมลยืนยันผ่าน Resend API — หลีกเลี่ยง spam, ส่งจาก domain ตัวเอง
+    // ส่งอีเมลยืนยันผ่าน Resend API ก่อน หากไม่มีคีย์/ไม่มีโดเมน/เครือข่ายขัดข้อง จะสลับไปใช้ Firebase Auth ฟรีให้อัตโนมัติ
     const sendVerifyEmailViaResend = useCallback(async () => {
         if (!auth.currentUser) throw new Error('not-signed-in');
         const idToken = await auth.currentUser.getIdToken();
-        const res = await fetch('/api/send-verify-email', {
-            method: 'POST',
-            headers: {
-                'Authorization': `Bearer ${idToken}`,
-                'Content-Type': 'application/json',
-            },
-        });
+        let res: Response | null = null;
+        try {
+            res = await fetch('/api/send-verify-email', {
+                method: 'POST',
+                headers: {
+                    'Authorization': `Bearer ${idToken}`,
+                    'Content-Type': 'application/json',
+                },
+            });
+        } catch {
+            await sendEmailVerification(auth.currentUser);
+            localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
+            return { data: { sent: true } };
+        }
         if (!res.ok) {
             const body = await res.json().catch(() => ({})) as { error?: string };
             const errMsg = body.error || `HTTP ${res.status}`;
-            // Resend domain not configured — fall back to Firebase native email
-            if (errMsg.toLowerCase().includes('allowlist') || errMsg.toLowerCase().includes('domain')) {
-                await sendEmailVerification(auth.currentUser);
-                localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
-                return { data: { sent: true } };
+            if (res.status === 429) {
+                throw new Error(errMsg);
             }
-            throw new Error(errMsg);
+            // Resend not configured or domain not verified — fall back to Firebase native email (free)
+            await sendEmailVerification(auth.currentUser);
+            localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
+            return { data: { sent: true } };
         }
         localStorage.setItem('horcare_verify_sent_at', Date.now().toString());
         return res.json() as Promise<{ data: { sent: boolean; alreadyVerified?: boolean } }>;

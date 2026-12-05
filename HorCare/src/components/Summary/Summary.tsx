@@ -149,7 +149,7 @@ export default function Summary({
         } catch (error) {
             console.error('Send LINE bills error:', error);
             setLineStatus('error');
-            alert(`ส่งบิลไม่สำเร็จ: ${(error as Error).message}`);
+            toast.error(`ส่งบิลไม่สำเร็จ: ${(error as Error).message}`);
         }
     };
 
@@ -217,7 +217,7 @@ export default function Summary({
         } catch (error) {
             console.error('Manual remind LINE bills error:', error);
             setRemindStatus('error');
-            alert(`ทวงบิลไม่สำเร็จ: ${(error as Error).message}`);
+            toast.error(`ทวงบิลไม่สำเร็จ: ${(error as Error).message}`);
         }
     };
 

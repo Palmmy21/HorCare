@@ -129,21 +129,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return;
         }
 
-        const [allBillsSnap, roomsSnap] = await Promise.all([
-            db.collection(`users/${uid}/buildings/${building_id}/bills`).get(),
+        const [monthBillsSnap, roomsSnap] = await Promise.all([
+            db.collection(`users/${uid}/buildings/${building_id}/bills`)
+                .where('month', '==', String(month))
+                .get(),
             db.collection(`users/${uid}/buildings/${building_id}/rooms`).get(),
         ]);
 
-        const billDocs = allBillsSnap.docs.filter(d => {
-            const data = d.data();
-            return String(data.month) === String(month) && data.is_saved === true;
-        });
+        const billDocs = monthBillsSnap.docs.filter(d => d.data().is_saved === true);
 
-        console.log(`sendLineBills uid=${uid} building=${building_id} month=${month} total_bills=${allBillsSnap.size} matched=${billDocs.length}`);
+        console.log(`sendLineBills uid=${uid} building=${building_id} month=${month} month_bills=${monthBillsSnap.size} saved=${billDocs.length}`);
 
         if (billDocs.length === 0) {
-            const sample = allBillsSnap.docs.slice(0, 3).map(d => ({ month: d.data().month, is_saved: d.data().is_saved }));
-            console.log('sample bills:', JSON.stringify(sample));
             res.status(200).json({ data: { sent: 0, skipped: 0, message: 'ไม่มีบิลที่บันทึกแล้วในเดือนนี้' } });
             return;
         }

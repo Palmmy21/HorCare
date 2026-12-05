@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import toast from 'react-hot-toast';
 import { Plus, Trash2, Edit2, Check, X, Home, Zap, Droplets, Building2, Store, ClipboardList, CalendarDays, CalendarCheck, MessageCircle, Lock, CheckSquare, Square, UserCheck, Search, Filter, Download, Upload, Sparkles, Layers, LayoutGrid } from 'lucide-react';
 import StallBoard from './StallBoard';
 import type { Room, DormConfig, CommonFee } from '../../types';
@@ -91,7 +92,7 @@ export default function RoomManagement({
 
         // Check for duplicate
         if (rooms.some(r => r.room_number === newRoomNumber.trim())) {
-            alert(`${terms.unitName}นี้มีอยู่แล้ว!`);
+            toast.error(`${terms.unitName} ${newRoomNumber.trim()} มีอยู่แล้ว`);
             return;
         }
 

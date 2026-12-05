@@ -1,0 +1,862 @@
+/* ===== Payments & Collections Ledger (The Calm Ledger) =====
+   Follows DESIGN.md & .impeccable/design.json:
+   - 12px white hairline panels on Cool Paper ground
+   - Hero collected figure + segmented cycle bar + hairline-split figures strip (no tinted KPI icon squares)
+   - Edge-to-edge financial ledger table with right-aligned tabular numerals
+   - Responsive mobile ledger cards below 768px
+   - Full dark-mode support via design tokens */
+
+.pay-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4, 16px);
+  font-family: var(--font-sans, 'Anuphan', sans-serif);
+  color: var(--color-gray-700, #29435E);
+}
+
+/* ── Page Header ── */
+.pay-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-4, 16px);
+  flex-wrap: wrap;
+  margin-bottom: var(--space-1, 4px);
+}
+
+.pay-title {
+  margin: 0;
+  font-size: 1.5rem;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--color-gray-900, #102A43);
+}
+
+.pay-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
+  color: var(--color-gray-500, #557089);
+}
+
+.pay-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* Month stepper control */
+.pay-month-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  background: var(--color-white, #FFFFFF);
+  border: 1px solid var(--color-gray-300, #C3D0DE);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+}
+
+.pay-month-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--color-gray-600, #3E5872);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.pay-month-step:hover {
+  background: var(--color-gray-100, #EBF1F7);
+  color: var(--color-gray-900, #102A43);
+}
+
+.pay-month-field {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 100%;
+  padding: 0 12px;
+  border-left: 1px solid var(--color-gray-200, #DCE5EF);
+  border-right: 1px solid var(--color-gray-200, #DCE5EF);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.pay-month-field:hover {
+  background: var(--color-gray-50, #F4F7FB);
+}
+
+.pay-month-field input[type="month"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.pay-btn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--status-pending, #F59E2E);
+  display: inline-block;
+}
+
+/* ── Top Overview Grid (8 + 4) ── */
+.pay-overview-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: var(--space-4, 16px);
+}
+
+.pay-panel {
+  background: var(--color-white, #FFFFFF);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-radius: var(--radius-xl, 12px);
+  padding: 20px;
+}
+
+.pay-span-8 { grid-column: span 8; }
+.pay-span-4 { grid-column: span 4; }
+.pay-span-12 { grid-column: span 12; }
+
+@media (max-width: 1024px) {
+  .pay-span-8, .pay-span-4 { grid-column: span 12; }
+}
+
+@media (max-width: 768px) {
+  .pay-panel { padding: 16px; }
+  .pay-title { font-size: 1.35rem; }
+}
+
+.pay-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 28px;
+  margin-bottom: 14px;
+}
+
+.pay-panel-title {
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-gray-800, #1A3350);
+}
+
+.pay-panel-meta {
+  font-size: 0.8125rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hero money + cycle bar */
+.pay-hero-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.pay-hero-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pay-hero-label {
+  font-size: 0.8125rem;
+  color: var(--color-gray-500, #557089);
+}
+
+.pay-hero-value {
+  font-size: clamp(2rem, 1.5rem + 1.6vw, 2.625rem);
+  font-weight: 600;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-hero-sub {
+  font-size: 0.875rem;
+  color: var(--color-gray-600, #3E5872);
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-hero-sub strong {
+  color: var(--color-gray-900, #102A43);
+  font-weight: 600;
+}
+
+/* Hairline-split 4-cell figures strip inside main money panel */
+.pay-figures {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-gray-200, #DCE5EF);
+}
+
+.pay-fig-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 6px 14px;
+  border: none;
+  border-right: 1px solid var(--color-gray-200, #DCE5EF);
+  background: transparent;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 0;
+  transition: background-color 120ms ease;
+}
+
+.pay-fig-cell:first-child { padding-left: 4px; }
+.pay-fig-cell:last-child { border-right: none; padding-right: 4px; }
+.pay-fig-cell:hover { background: var(--color-gray-50, #F4F7FB); }
+.pay-fig-cell.is-active { background: var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08)); border-radius: 8px; }
+
+.pay-fig-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--color-gray-600, #3E5872);
+}
+
+.pay-fig-val {
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-fig-sub {
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 600px) {
+  .pay-figures {
+    grid-template-columns: 1fr;
+    gap: 0;
+    padding-top: 10px;
+  }
+  .pay-fig-cell {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 4px;
+    border-right: none;
+    border-bottom: 1px solid var(--color-gray-100, #EBF1F7);
+  }
+  .pay-fig-cell:last-child { border-bottom: none; }
+  .pay-fig-val { font-size: 1.0625rem; }
+}
+
+/* ── Channels & Receiving Bank Accounts Panel (span-4) ── */
+.pay-channel-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.pay-channel-row {
+  display: grid;
+  grid-template-columns: 18px 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 6px;
+  border: none;
+  border-bottom: 1px solid var(--color-gray-100, #EBF1F7);
+  background: transparent;
+  color: var(--color-gray-700, #29435E);
+  font: inherit;
+  font-size: 0.875rem;
+  text-align: left;
+  cursor: pointer;
+  border-radius: 6px;
+  transition: background-color 120ms ease;
+}
+
+.pay-channel-list li:last-child .pay-channel-row { border-bottom: none; }
+.pay-channel-row:hover { background: var(--color-gray-50, #F4F7FB); }
+.pay-channel-row.is-active {
+  background: var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08));
+  color: var(--color-primary, #0A6CC2);
+  font-weight: 600;
+}
+
+.pay-channel-icon {
+  color: var(--color-gray-400, #8FA3B8);
+  display: inline-flex;
+}
+.pay-channel-row.is-active .pay-channel-icon { color: var(--color-primary, #0A6CC2); }
+
+.pay-channel-count {
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+.pay-channel-amt {
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  min-width: 5.5em;
+}
+
+.pay-bank-sublist {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--color-gray-200, #DCE5EF);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pay-bank-subhead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--color-gray-500, #557089);
+}
+
+.pay-bank-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8125rem;
+}
+
+.pay-bank-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-gray-700, #29435E);
+}
+
+.pay-bank-amt {
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Arrears Banner (Prior Months) ── */
+.pay-arrears {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 16px;
+  border-radius: var(--radius-xl, 12px);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-left: 3px solid var(--status-unpaid, #D64545);
+  background: var(--color-white, #FFFFFF);
+}
+
+.pay-arrears-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  margin-bottom: 6px;
+}
+
+.pay-arrears-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pay-arrears-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  background: var(--color-gray-50, #F4F7FB);
+  color: var(--color-gray-800, #1A3350);
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.pay-arrears-chip:hover {
+  border-color: var(--color-primary, #0A6CC2);
+  background: var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08));
+}
+
+.pay-arrears-chip strong {
+  color: var(--color-danger, #C62828);
+  font-weight: 600;
+}
+
+/* ── Flush Ledger Table Panel ── */
+.pay-ledger-panel {
+  background: var(--color-white, #FFFFFF);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-radius: var(--radius-xl, 12px);
+  overflow-x: auto;
+}
+
+.pay-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-gray-200, #DCE5EF);
+}
+
+.pay-toolbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pay-search {
+  position: relative;
+  min-width: 220px;
+  flex: 0 1 280px;
+}
+
+.pay-search svg {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--color-gray-400, #8FA3B8);
+  pointer-events: none;
+}
+
+.pay-search input {
+  width: 100%;
+  height: 36px;
+  padding: 0 30px 0 34px;
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-white, #FFFFFF);
+  color: var(--color-gray-800, #1A3350);
+  font: inherit;
+  font-size: 0.875rem;
+  outline: none;
+  transition: border-color 120ms ease, box-shadow 120ms ease;
+}
+
+.pay-search input::placeholder { color: var(--color-gray-400, #8FA3B8); }
+.pay-search input:focus {
+  border-color: var(--color-primary, #0A6CC2);
+  box-shadow: 0 0 0 3px rgba(10, 108, 194, 0.16);
+}
+
+.pay-search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-gray-400, #8FA3B8);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+/* Active filter bar / bulk bar */
+.pay-bulk-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 18px;
+  background: var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08));
+  border-bottom: 1px solid var(--color-gray-200, #DCE5EF);
+  font-size: 0.8125rem;
+}
+
+.pay-bulk-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--color-gray-800, #1A3350);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Table layout */
+.pay-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.pay-table thead th {
+  padding: 10px 16px;
+  background: var(--color-gray-50, #F4F7FB);
+  border-bottom: 1px solid var(--color-gray-200, #DCE5EF);
+  color: var(--color-gray-500, #557089);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.pay-table thead th.is-right,
+.pay-table tbody td.is-right {
+  text-align: right;
+}
+
+.pay-table thead th.is-check,
+.pay-table tbody td.is-check {
+  width: 42px;
+  padding-left: 16px;
+  padding-right: 4px;
+}
+
+.pay-table tbody tr {
+  border-bottom: 1px solid var(--color-gray-100, #EBF1F7);
+  transition: background-color 120ms ease;
+}
+
+.pay-table tbody tr:last-child { border-bottom: none; }
+.pay-table tbody tr:hover { background: var(--color-gray-50, #F4F7FB); }
+.pay-table tbody tr.is-selected { background: var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08)); }
+.pay-table tbody tr.is-pending { background: rgba(245, 158, 46, 0.04); }
+.pay-table tbody tr.is-pending:hover { background: rgba(245, 158, 46, 0.08); }
+
+.pay-table tbody td {
+  padding: 13px 16px;
+  vertical-align: middle;
+}
+
+.pay-check-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--color-gray-300, #C3D0DE);
+  cursor: pointer;
+}
+.pay-check-btn:hover { color: var(--color-gray-500, #557089); }
+.pay-check-btn.is-on { color: var(--color-primary, #0A6CC2); }
+
+/* Room & item cell */
+.pay-room-cell {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pay-room-badge {
+  min-width: 48px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  background: var(--color-gray-50, #F4F7FB);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.pay-item-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.pay-item-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  color: var(--color-gray-800, #1A3350);
+  font-size: 0.875rem;
+}
+
+.pay-item-breakdown {
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Channel / slip evidence cell */
+.pay-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pay-method-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--color-gray-800, #1A3350);
+}
+
+.pay-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Washed status chips (DESIGN.md spec: 6px radius, 2px 8px padding, 0.75rem/500) */
+.pay-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--radius-sm, 6px);
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.pay-chip.paid {
+  background: var(--color-success-ultra-light, rgba(21, 128, 61, 0.09));
+  color: var(--color-success, #15803D);
+}
+
+.pay-chip.pending {
+  background: var(--color-warning-ultra-light, rgba(245, 158, 46, 0.14));
+  color: var(--color-warning, #C2410C);
+}
+
+.pay-chip.unpaid {
+  background: var(--color-danger-ultra-light, rgba(198, 40, 40, 0.08));
+  color: var(--color-danger, #C62828);
+}
+
+.pay-chip.neutral {
+  background: var(--color-gray-100, #EBF1F7);
+  color: var(--color-gray-600, #3E5872);
+}
+
+.pay-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+/* Amount cell */
+.pay-amount {
+  font-size: 0.9375rem;
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.pay-amount-sub {
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Row actions */
+.pay-actions {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.pay-btn-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid transparent;
+  background: var(--color-primary, #0A6CC2);
+  color: #FFFFFF;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 120ms ease, transform 120ms ease;
+}
+
+.pay-btn-confirm:hover:not(:disabled) { background: var(--color-primary-dark, #08589F); }
+.pay-btn-confirm:active:not(:disabled) { transform: scale(0.98); }
+.pay-btn-confirm:disabled { opacity: 0.55; cursor: wait; }
+
+.pay-btn-confirm.is-approve {
+  background: var(--color-success, #15803D);
+}
+.pay-btn-confirm.is-approve:hover:not(:disabled) {
+  background: var(--color-success-dark, #166534);
+}
+
+/* Mobile responsive cards (< 768px) */
+@media (max-width: 768px) {
+  .pay-toolbar { padding: 12px 14px; }
+  .pay-search { flex: 1 1 100%; }
+  .pay-table thead { display: none; }
+  .pay-table, .pay-table tbody, .pay-table tr, .pay-table td { display: block; width: 100%; }
+  .pay-table tbody tr {
+    padding: 14px;
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: 8px 10px;
+    align-items: center;
+  }
+  .pay-table tbody td { padding: 0; }
+  .pay-table tbody td.is-check { width: auto; padding: 0; }
+  .pay-table tbody td.col-room { grid-column: 2 / 3; }
+  .pay-table tbody td.col-amount { grid-column: 3 / 4; text-align: right; }
+  .pay-table tbody td.col-evidence { grid-column: 1 / -1; padding-top: 4px; }
+  .pay-table tbody td.col-status { grid-column: 1 / 3; padding-top: 4px; }
+  .pay-table tbody td.col-actions { grid-column: 3 / 4; padding-top: 4px; text-align: right; }
+}
+
+/* ── Split Slip Inspector Modal ── */
+.slip-inspector-modal {
+  max-width: 760px;
+  width: min(760px, 94vw);
+  background: var(--color-white, #FFFFFF);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-radius: var(--radius-xl, 12px);
+  overflow: hidden;
+  box-shadow: 0 24px 48px -12px rgba(16, 42, 67, 0.24);
+  display: flex;
+  flex-direction: column;
+  max-height: 90vh;
+}
+
+.slip-inspector-body {
+  display: grid;
+  grid-template-columns: minmax(240px, 320px) 1fr;
+  gap: 0;
+  overflow-y: auto;
+}
+
+@media (max-width: 680px) {
+  .slip-inspector-body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.slip-inspector-media {
+  background: var(--color-gray-50, #F4F7FB);
+  border-right: 1px solid var(--color-gray-200, #DCE5EF);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 260px;
+}
+
+@media (max-width: 680px) {
+  .slip-inspector-media {
+    border-right: none;
+    border-bottom: 1px solid var(--color-gray-200, #DCE5EF);
+  }
+}
+
+.slip-inspector-media img {
+  max-width: 100%;
+  max-height: 460px;
+  object-fit: contain;
+  border-radius: var(--radius-md, 8px);
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  background: #FFFFFF;
+}
+
+.slip-inspector-details {
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.slip-compare-box {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--color-gray-200, #DCE5EF);
+  border-radius: var(--radius-md, 8px);
+  background: var(--color-gray-50, #F4F7FB);
+  overflow: hidden;
+}
+
+.slip-compare-cell {
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.slip-compare-cell + .slip-compare-cell {
+  border-left: 1px solid var(--color-gray-200, #DCE5EF);
+}
+
+.slip-compare-label {
+  font-size: 0.75rem;
+  color: var(--color-gray-500, #557089);
+}
+
+.slip-compare-val {
+  font-size: 1.125rem;
+  font-weight: 600;
+  color: var(--color-gray-900, #102A43);
+  font-variant-numeric: tabular-nums;
+}

@@ -3,78 +3,73 @@ import { admin } from './_firebase.js';
 
 export const config = { maxDuration: 15 };
 
-const RESEND_API_KEY = process.env.RESEND_API_KEY!;
 const EMAIL_FROM = process.env.EMAIL_FROM || 'onboarding@resend.dev';
 
-async function sendResendEmail(to: string, verifyLink: string): Promise<void> {
+async function sendResendEmail(apiKey: string, to: string, verifyLink: string): Promise<void> {
     const html = `<!DOCTYPE html>
 <html lang="th">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ยืนยันอีเมล HorCare</title>
-  <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Anuphan:wght@400;500;600;700&display=swap" rel="stylesheet" />
 </head>
-<body style="margin:0;padding:0;background:#F1F5F9;font-family:'Anuphan','Segoe UI',Tahoma,Geneva,Verdana,sans-serif;">
-  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F1F5F9;padding:40px 0;">
+<body style="margin:0;padding:0;background:#F4F7FB;font-family:'Anuphan',-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans Thai',Roboto,sans-serif;color:#29435E;">
+  <table width="100%" cellpadding="0" cellspacing="0" style="background:#F4F7FB;padding:40px 16px;">
     <tr>
       <td align="center">
-        <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#ffffff;border-radius:20px;overflow:hidden;box-shadow:0 4px 24px rgba(0,0,0,0.08);">
+        <table width="560" cellpadding="0" cellspacing="0" style="max-width:560px;width:100%;background:#FFFFFF;border:1px solid #DCE5EF;border-radius:12px;overflow:hidden;">
 
-          <!-- Header gradient -->
+          <!-- Shell Blue Header -->
           <tr>
-            <td style="background:linear-gradient(135deg,#6D28D9 0%,#4F46E5 100%);padding:40px 40px 36px;text-align:center;">
-              <div style="display:inline-block;background:rgba(255,255,255,0.15);border-radius:16px;padding:12px 20px;margin-bottom:16px;">
-                <span style="font-size:28px;font-weight:900;color:#fff;letter-spacing:-0.5px;">🏠 HorCare</span>
-              </div>
-              <h1 style="margin:0;color:#fff;font-size:22px;font-weight:700;line-height:1.3;">ยืนยันอีเมลของคุณ</h1>
-              <p style="margin:8px 0 0;color:rgba(255,255,255,0.75);font-size:14px;">เพียงขั้นตอนเดียวเพื่อรักษาความปลอดภัยบัญชีของคุณ</p>
+            <td style="background:#0A5DAA;padding:32px 36px;text-align:left;">
+              <div style="font-size:18px;font-weight:600;color:#FFFFFF;letter-spacing:-0.01em;margin-bottom:8px;">HorCare</div>
+              <h1 style="margin:0;color:#FFFFFF;font-size:22px;font-weight:600;line-height:1.3;">ยืนยันอีเมลของคุณ</h1>
+              <p style="margin:6px 0 0;color:rgba(255,255,255,0.82);font-size:14px;">ขั้นตอนเดียวเพื่อรักษาความปลอดภัยบัญชีของคุณ</p>
             </td>
           </tr>
 
           <!-- Body -->
           <tr>
-            <td style="padding:36px 40px;">
-              <p style="margin:0 0 8px;color:#374151;font-size:15px;line-height:1.6;">สวัสดี 👋</p>
-              <p style="margin:0 0 24px;color:#374151;font-size:15px;line-height:1.7;">
-                ขอบคุณที่สมัครใช้งาน <strong>HorCare</strong> — ระบบจัดการหอพักครบวงจร<br/>
-                กดปุ่มด้านล่างเพื่อยืนยันอีเมลของคุณ
+            <td style="padding:32px 36px;">
+              <p style="margin:0 0 8px;color:#1A3350;font-size:15px;font-weight:600;line-height:1.6;">สวัสดีครับ</p>
+              <p style="margin:0 0 24px;color:#29435E;font-size:14px;line-height:1.65;">
+                ขอบคุณที่สมัครใช้งาน <strong>HorCare</strong> ระบบจัดการหอพักและพื้นที่เช่า<br/>
+                กดปุ่มด้านล่างเพื่อยืนยันอีเมลและเริ่มใช้งานได้ทันที
               </p>
 
               <!-- CTA Button -->
               <table width="100%" cellpadding="0" cellspacing="0">
                 <tr>
-                  <td align="center" style="padding:8px 0 32px;">
+                  <td align="left" style="padding:4px 0 28px;">
                     <a href="${verifyLink}"
-                       style="display:inline-block;background:linear-gradient(135deg,#6D28D9,#4F46E5);color:#fff;text-decoration:none;font-size:16px;font-weight:700;padding:16px 40px;border-radius:14px;box-shadow:0 4px 16px rgba(109,40,217,0.35);letter-spacing:0.2px;">
-                      ✅ ยืนยันอีเมล
+                       style="display:inline-block;background:#0A6CC2;color:#FFFFFF;text-decoration:none;font-size:14px;font-weight:600;padding:12px 24px;border-radius:8px;">
+                      ยืนยันอีเมลของฉัน
                     </a>
                   </td>
                 </tr>
               </table>
 
               <!-- Security note -->
-              <div style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;padding:16px 20px;margin-bottom:24px;">
-                <p style="margin:0;color:#64748B;font-size:13px;line-height:1.6;">
-                  🔒 <strong>หมายเหตุ:</strong> ลิงก์นี้ใช้ได้ครั้งเดียวและจะหมดอายุใน 24 ชั่วโมง<br/>
-                  หากคุณไม่ได้สมัครบัญชีนี้ สามารถละเว้นอีเมลนี้ได้เลย
+              <div style="background:#F4F7FB;border:1px solid #DCE5EF;border-radius:8px;padding:14px 16px;margin-bottom:20px;">
+                <p style="margin:0;color:#557089;font-size:13px;line-height:1.6;">
+                  ลิงก์นี้ใช้ได้ครั้งเดียวและจะหมดอายุใน 24 ชั่วโมง หากคุณไม่ได้สมัครบัญชีนี้ สามารถละเว้นอีเมลฉบับนี้ได้ทันที
                 </p>
               </div>
 
               <!-- Fallback link -->
-              <p style="margin:0;color:#94A3B8;font-size:12px;line-height:1.6;">
+              <p style="margin:0;color:#557089;font-size:12px;line-height:1.6;">
                 หากปุ่มไม่ทำงาน ให้คัดลอกลิงก์นี้วางในเบราว์เซอร์:<br/>
-                <a href="${verifyLink}" style="color:#6D28D9;word-break:break-all;">${verifyLink}</a>
+                <a href="${verifyLink}" style="color:#0A6CC2;word-break:break-all;">${verifyLink}</a>
               </p>
             </td>
           </tr>
 
           <!-- Footer -->
           <tr>
-            <td style="background:#F8FAFC;border-top:1px solid #E2E8F0;padding:20px 40px;text-align:center;">
-              <p style="margin:0;color:#94A3B8;font-size:12px;line-height:1.6;">
-                © 2024 HorCare · ระบบจัดการหอพักครบวงจร<br/>
-                อีเมลนี้ถูกส่งถึง <strong>${to}</strong>
+            <td style="background:#F4F7FB;border-top:1px solid #DCE5EF;padding:18px 36px;text-align:left;">
+              <p style="margin:0;color:#557089;font-size:12px;line-height:1.6;">
+                HorCare Property Care · ส่งถึง <strong style="color:#1A3350;">${to}</strong>
               </p>
             </td>
           </tr>
@@ -89,13 +84,13 @@ async function sendResendEmail(to: string, verifyLink: string): Promise<void> {
     const res = await fetch('https://api.resend.com/emails', {
         method: 'POST',
         headers: {
-            'Authorization': `Bearer ${RESEND_API_KEY}`,
+            'Authorization': `Bearer ${apiKey}`,
             'Content-Type': 'application/json',
         },
         body: JSON.stringify({
             from: `HorCare <${EMAIL_FROM}>`,
             to: [to],
-            subject: '✅ ยืนยันอีเมลของคุณ — HorCare',
+            subject: 'ยืนยันอีเมลของคุณ — HorCare',
             html,
         }),
     });
@@ -133,6 +128,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return;
         }
 
+        const apiKey = process.env.RESEND_API_KEY?.trim();
+        if (!apiKey) {
+            res.status(503).json({ error: 'resend_not_configured' });
+            return;
+        }
+
         // Generate Firebase email verification link
         let appUrl = (process.env.APP_URL ?? '').replace(/\/$/, '');
         if (!appUrl.startsWith('http')) appUrl = `https://${appUrl || 'hor-care.vercel.app'}`;
@@ -141,7 +142,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
 
         // Send via Resend
-        await sendResendEmail(userRecord.email, verifyLink);
+        await sendResendEmail(apiKey, userRecord.email, verifyLink);
 
         console.log(`send-verify-email: sent to ${userRecord.email} uid=${decoded.uid}`);
         res.status(200).json({ data: { sent: true } });
@@ -151,6 +152,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const errMsg = (err as Error).message || '';
         if (errMsg.includes('TOO_MANY_ATTEMPTS_TRY_LATER') || errMsg.includes('too-many-requests')) {
             res.status(429).json({ error: 'TOO_MANY_ATTEMPTS: ส่งบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' });
+        } else if (errMsg.startsWith('Resend API error')) {
+            res.status(502).json({ error: 'resend_delivery_failed' });
         } else {
             res.status(500).json({ error: 'Internal Server Error' });
         }

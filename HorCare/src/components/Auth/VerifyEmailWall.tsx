@@ -55,69 +55,72 @@ export default function VerifyEmailWall({ email, onResend, onRefresh, onLogout }
     return (
         <div style={{
             display: 'flex', alignItems: 'center', justifyContent: 'center',
-            minHeight: '100vh', flexDirection: 'column', gap: '1.25rem',
-            padding: '2rem', textAlign: 'center',
-            background: 'linear-gradient(135deg, #0F0C29 0%, #302B63 50%, #24243E 100%)',
+            minHeight: '100vh', padding: '1.5rem',
+            background: 'var(--color-gray-50, #F4F7FB)',
         }}>
             <div style={{
-                width: 80, height: 80, borderRadius: '50%',
-                background: 'rgba(10, 108, 194,0.15)', border: '2px solid rgba(10, 108, 194,0.3)',
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}><MailCheck size={40} color="#3D8FD6" /></div>
-
-            <h2 style={{ color: '#fff', fontWeight: 800, fontSize: '1.6rem', margin: 0 }}>ยืนยันอีเมลของคุณ</h2>
-
-            <p style={{ color: '#8FA3B8', maxWidth: '420px', lineHeight: 1.7, margin: 0 }}>
-                เราได้ส่งลิงก์ยืนยันไปที่<br />
-                <strong style={{ color: '#fff', wordBreak: 'break-all' }}>{email}</strong><br />
-                กดลิงก์ในอีเมลเพื่อเปิดใช้งานบัญชี แล้วกด "ฉันยืนยันแล้ว"
-            </p>
-
-            {msg && (
+                width: '100%', maxWidth: '440px',
+                background: 'var(--color-white, #FFFFFF)',
+                border: '1px solid var(--color-gray-200, #DCE5EF)',
+                borderRadius: '12px', padding: '2rem 1.75rem',
+                textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem',
+                boxShadow: '0 1px 2px rgba(16, 42, 67, 0.05)',
+            }}>
                 <div style={{
-                    fontSize: '0.85rem', lineHeight: 1.5, maxWidth: '420px',
-                    color: msg.tone === 'ok' ? '#22A35A' : '#F87171',
-                }}>{msg.text}</div>
-            )}
+                    width: 56, height: 56, borderRadius: '12px',
+                    background: 'var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08))',
+                    border: '1px solid var(--color-gray-200, #DCE5EF)',
+                    display: 'flex', alignItems: 'center', justifyContent: 'center',
+                }}>
+                    <MailCheck size={28} color="var(--color-primary, #0A6CC2)" />
+                </div>
 
-            <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center', marginTop: '0.5rem' }}>
+                <h2 style={{ color: 'var(--color-gray-900, #102A43)', fontWeight: 600, fontSize: '1.375rem', margin: 0 }}>
+                    ยืนยันอีเมลของคุณ
+                </h2>
+
+                <p style={{ color: 'var(--color-gray-600, #3E5872)', fontSize: '0.875rem', lineHeight: 1.65, margin: 0 }}>
+                    เราได้ส่งลิงก์ยืนยันไปที่<br />
+                    <strong style={{ color: 'var(--color-gray-900, #102A43)', wordBreak: 'break-all' }}>{email}</strong><br />
+                    กดลิงก์ในอีเมลเพื่อเปิดใช้งานบัญชี แล้วกดปุ่มด้านล่าง
+                </p>
+
+                {msg && (
+                    <div style={{
+                        width: '100%', padding: '0.625rem 0.875rem', borderRadius: '8px',
+                        fontSize: '0.8125rem', lineHeight: 1.5,
+                        background: msg.tone === 'ok' ? 'var(--color-success-ultra-light, rgba(21, 128, 61, 0.09))' : 'var(--color-danger-ultra-light, rgba(198, 40, 40, 0.08))',
+                        color: msg.tone === 'ok' ? 'var(--color-success, #15803D)' : 'var(--color-danger, #C62828)',
+                    }}>{msg.text}</div>
+                )}
+
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', width: '100%', marginTop: '0.25rem' }}>
+                    <button
+                        onClick={handleRefresh}
+                        disabled={checking}
+                        className="btn btn-primary"
+                        style={{ width: '100%', justifyContent: 'center', opacity: checking ? 0.65 : 1 }}
+                    >
+                        <RefreshCw size={16} className={checking ? 'spin' : ''} /> ฉันยืนยันแล้ว
+                    </button>
+                    <button
+                        onClick={handleResend}
+                        disabled={resending}
+                        className="btn btn-outline"
+                        style={{ width: '100%', justifyContent: 'center', opacity: resending ? 0.65 : 1 }}
+                    >
+                        <Send size={15} /> ส่งอีเมลอีกครั้ง
+                    </button>
+                </div>
+
                 <button
-                    onClick={handleRefresh}
-                    disabled={checking}
-                    style={{
-                        background: 'linear-gradient(135deg, #0A6CC2, #0A6CC2)',
-                        border: 'none', padding: '0.875rem 2rem', borderRadius: '14px', color: '#fff',
-                        fontWeight: 700, fontSize: '1rem', cursor: checking ? 'wait' : 'pointer',
-                        display: 'flex', alignItems: 'center', gap: '0.5rem',
-                        boxShadow: '0 4px 24px rgba(10, 108, 194,0.4)', opacity: checking ? 0.7 : 1,
-                    }}
+                    onClick={onLogout}
+                    className="btn btn-ghost btn-sm"
+                    style={{ marginTop: '0.25rem' }}
                 >
-                    <RefreshCw size={18} className={checking ? 'spin' : ''} /> ฉันยืนยันแล้ว
-                </button>
-                <button
-                    onClick={handleResend}
-                    disabled={resending}
-                    style={{
-                        background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.15)',
-                        color: 'rgba(255,255,255,0.8)', padding: '0.875rem 1.5rem', borderRadius: '14px',
-                        cursor: resending ? 'wait' : 'pointer', fontWeight: 600,
-                        display: 'flex', alignItems: 'center', gap: '0.5rem', opacity: resending ? 0.7 : 1,
-                    }}
-                >
-                    <Send size={16} /> ส่งอีเมลอีกครั้ง
+                    <LogOut size={15} /> ออกจากระบบ
                 </button>
             </div>
-
-            <button
-                onClick={onLogout}
-                style={{
-                    background: 'none', border: 'none', color: 'rgba(255,255,255,0.4)',
-                    cursor: 'pointer', display: 'flex', alignItems: 'center', gap: '0.4rem',
-                    fontSize: '0.875rem', marginTop: '0.5rem',
-                }}
-            >
-                <LogOut size={15} /> ออกจากระบบ
-            </button>
         </div>
     );
 }

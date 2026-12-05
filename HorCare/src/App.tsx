@@ -1,8 +1,9 @@
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
 import {
-  LayoutDashboard, Home, FileText, Send, Settings as SettingsIcon,
-  Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpenCheck, BookOpen, KeyRound, Wallet,
-  ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, CreditCard, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
+  LayoutDashboard, Settings as SettingsIcon,
+  Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
+  ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
+  Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight,
 } from 'lucide-react';
 import { useAuth } from './hooks/useAuth';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -227,6 +228,19 @@ function App() {
   const [showFeatureLockedModal, setShowFeatureLockedModal] = useState<string | null>(null);
   const [deleteBuildingConfirm, setDeleteBuildingConfirm] = useState<string | null>(null);
   const [hasSelectedBranch, setHasSelectedBranch] = useState(false);
+  const [continueAsFree, setContinueAsFree] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'billing' | 'contract' | 'integrations' | 'account' | undefined>(undefined);
+  const [openSettingsBankModal, setOpenSettingsBankModal] = useState(false);
+  const [showAdvancedNav, setShowAdvancedNav] = useState(() => {
+    try { return localStorage.getItem('horcare_advanced_nav_v1') === '1'; } catch { return false; }
+  });
+  const toggleAdvancedNav = () => {
+    setShowAdvancedNav(prev => {
+      const next = !prev;
+      try { localStorage.setItem('horcare_advanced_nav_v1', next ? '1' : '0'); } catch { /* ignore */ }
+      return next;
+    });
+  };
   // Set by the branch page's badges / account menu; dropped once the user leaves that screen.
   const [paymentsFilter, setPaymentsFilter] = useState<'unpaid' | null>(null);
   /** โปรไฟล์ของฉัน: open on this section, or closed. */
@@ -257,9 +271,13 @@ function App() {
   const planProfile = useMemo(() => {
     if (!profile) return profile;
     if (membership) return { ...profile, license: membership.license as typeof profile.license, access_until: membership.access_until };
+    if (isPaidExpired && continueAsFree) return { ...profile, license: 'free' as typeof profile.license, access_until: 0 };
     return { ...profile, license: effectiveLicense(profile) as typeof profile.license };
-  }, [profile, membership]);
+  }, [profile, membership, isPaidExpired, continueAsFree]);
   const ownTrialDaysLeft = membership ? 0 : trialDaysLeft(profile);
+  const hasPaidSubscription = planProfile ? isPaidLicense(planProfile.license) : false;
+  const maxBuildings = planProfile ? getMaxBuildings(planProfile.license) : 1;
+  const canAddBuilding = maxBuildings > 1 && !isStaff; // only the owner creates buildings
   // Signed out: the guest home (sample property) unless the visitor asked for sign in / sign up / the plans
   const [authScreen, setAuthScreen] = useState<'login' | 'register' | 'pricing' | null>(null);
 
@@ -500,7 +518,6 @@ function App() {
     closeMonth,
     unlockMonth,
     getMonthStats,
-    deleteBill,
     updateBillPayment,
     updateBillExtras,
     updateBillHeader,
@@ -526,19 +543,8 @@ function App() {
   }, [assetKind]);
 
 
-  // Auto-clean orphaned bills (e.g. from deleted rooms)
-  useEffect(() => {
-    if (dataLoading || !user || bills.length === 0 || rooms.length === 0) return;
-
-    bills.forEach(bill => {
-      // If the room doesn't exist anymore, delete its orphaned bills
-      const roomExists = rooms.some(r => r.id === bill.room_id);
-      if (!roomExists && deleteBill) {
-        console.log(`Auto-deleting orphaned bill: ${bill.id} (Room ${bill.room_number})`);
-        deleteBill(bill.id);
-      }
-    });
-  }, [bills, rooms, dataLoading, user, deleteBill]);
+  // Note: Historical bills are intentionally preserved even if a unit is later removed,
+  // so past revenue and ledger records never disappear silently.
 
   // Maintenance badge — real-time count of open/in-progress requests
   // (housekeepers see only cleaning and meter recording; they may not read repairs or stock)
@@ -624,29 +630,29 @@ function App() {
 
   const navItems = [
     { id: 'dashboard'   as ViewMode, icon: LayoutDashboard, label: 'ภาพรวม' },
-    { id: 'floorplan'   as ViewMode, icon: MapIcon, label: PLAN_LABELS[planKindOf(config?.building_type)].title },
-    { id: 'rooms'       as ViewMode, icon: terms.isMarket ? Store : Home, label: terms.manageUnitsLabel || 'จัดการห้อง' },
-    { id: 'parking'     as ViewMode, icon: Car, label: 'ที่จอดรถ' },
-    ...(collectionStyle !== 'monthly' ? [{ id: 'collections' as ViewMode, icon: Wallet, label: collectionStyle === 'stall' ? 'เก็บเงินแผง' : 'เก็บค่าห้อง' }] : []),
-    ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: FileText, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
+    { id: 'floorplan'   as ViewMode, icon: MapIcon,         label: PLAN_LABELS[planKindOf(config?.building_type)].title },
+    { id: 'rooms'       as ViewMode, icon: terms.isMarket ? Store : DoorOpen, label: terms.manageUnitsLabel || 'จัดการห้อง' },
+    { id: 'parking'     as ViewMode, icon: Car,             label: 'ที่จอดรถ' },
+    ...(collectionStyle !== 'monthly' ? [{ id: 'collections' as ViewMode, icon: Banknote, label: collectionStyle === 'stall' ? 'เก็บเงินแผง' : 'เก็บค่าห้อง' }] : []),
+    ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: Gauge, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
     { id: 'tenants'     as ViewMode, icon: Users,           label: terms.tenantLabel || 'ผู้เช่า' },
-    { id: 'operations'  as ViewMode, icon: SlidersHorizontal, label: 'ระบบจัดการ' },
-    { id: 'payments'    as ViewMode, icon: CreditCard,      label: 'การชำระเงิน' },
-    { id: 'ledger' as ViewMode, icon: BookOpen, label: 'สมุดบัญชี' },
-    { id: 'leasing' as ViewMode, icon: KeyRound, label: 'ปล่อยเช่า' },
-    { id: 'accounting' as ViewMode, icon: BookOpenCheck, label: 'ภาพรวมการเงิน' },
-    { id: 'summary'     as ViewMode, icon: Send,            label: 'ออกบิล & ส่งบิล' },
-    { id: 'invoices'    as ViewMode, icon: ReceiptText,     label: 'ใบแจ้งหนี้' },
+    { id: 'operations'  as ViewMode, icon: Wrench,          label: 'แจ้งซ่อม & บริการ' },
+    { id: 'payments'    as ViewMode, icon: Wallet,          label: 'การชำระเงิน' },
+    { id: 'ledger'      as ViewMode, icon: BookOpen,        label: 'สมุดบัญชี' },
+    { id: 'leasing'     as ViewMode, icon: KeyRound,        label: 'สัญญา & ปล่อยเช่า' },
+    { id: 'accounting'  as ViewMode, icon: BarChart3,       label: 'ภาพรวมการเงิน' },
+    { id: 'summary'     as ViewMode, icon: ReceiptText,     label: 'ออกบิล & ส่งบิล' },
+    { id: 'invoices'    as ViewMode, icon: SlidersHorizontal, label: 'รูปแบบใบแจ้งหนี้' },
     { id: 'archives'    as ViewMode, icon: Archive,         label: 'คลังเอกสาร' },
     { id: 'parcels'     as ViewMode, icon: Package,         label: 'พัสดุ' },
     ...(terms.isMarket ? [{ id: 'market' as ViewMode, icon: Store, label: 'ตลาด & ตรวจยอด' }] : []),
-    { id: 'messages'    as ViewMode, icon: MessageSquare,   label: 'ข้อความ LINE' },
-    { id: 'announcements' as ViewMode, icon: Megaphone, label: 'ประกาศ & ตอบอัตโนมัติ' },
+    { id: 'messages'    as ViewMode, icon: MessageSquare,   label: 'แชท LINE' },
+    { id: 'announcements' as ViewMode, icon: Megaphone,     label: 'ประกาศ & ตอบอัตโนมัติ' },
     { id: 'security'    as ViewMode, icon: ShieldCheck,     label: 'ความปลอดภัย' },
 
     { id: 'settings'    as ViewMode, icon: SettingsIcon,    label: 'ตั้งค่า' },
     { id: 'manual'      as ViewMode, icon: BookOpenText,    label: 'คู่มือการใช้งาน' },
-    { id: 'pricing'     as ViewMode, icon: Zap,             label: 'แพ็กเกจ' },
+    { id: 'pricing'     as ViewMode, icon: Crown,           label: 'แพ็กเกจ' },
   ];
 
   const isAdmin = isAdminUser(user?.email, profile?.role);
@@ -656,30 +662,50 @@ function App() {
     navItems.push({ id: 'admin' as ViewMode, icon: Shield, label: 'Admin' });
   }
 
+  const ADVANCED_NAV_IDS: ViewMode[] = [
+    'parking', 'leasing', 'invoices', 'accounting', 'ledger', 'archives', 'parcels', 'announcements', 'security',
+  ];
+
   const hiddenViews = HIDDEN_VIEWS[collectionStyle];
-  const visibleNavItems = maidSession
+  const allowedNavItems = maidSession
     ? [
         { id: 'cleaning' as ViewMode, icon: Sparkles, label: terms.isMarket ? 'ดูแลตลาด/ขยะ' : 'งานแม่บ้าน' },
-        ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: FileText, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
+        ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: Gauge, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
       ]
     : navItems.filter(i => !hiddenViews.includes(i.id) && (!isStaff || canOpenView(i.id, staffPermissions)));
 
+  const visibleNavItems = maidSession || showAdvancedNav
+    ? allowedNavItems
+    : allowedNavItems.filter(i => !ADVANCED_NAV_IDS.includes(i.id) || i.id === currentView);
+
   if (paymentsFilter && currentView !== 'payments') setPaymentsFilter(null);
+  if (settingsInitialTab && currentView !== 'settings') setSettingsInitialTab(undefined);
   // A staff account is kept on screens it may open (corrected while rendering, like the housekeeper session above).
   if (isStaff && !canOpenView(currentView, staffPermissions)) {
-    setCurrentView(firstOpenView(visibleNavItems.map(i => i.id), staffPermissions) as ViewMode);
+    setCurrentView(firstOpenView(allowedNavItems.map(i => i.id), staffPermissions) as ViewMode);
   }
 
-  // Start+ features (any paid plan: Start / Plus / Pro)
-  const START_ONLY_VIEWS: ViewMode[] = ['tenants', 'maintenance', 'cleaning', 'operations', 'payments', 'archives'];
+  // Start+ features (paid plans or active 30-day Pro trial).
+  // Core monthly operations (rooms, tenants, meters, bills, bank/PromptPay setup & recording payments) remain open on Free.
+  const START_ONLY_VIEWS: ViewMode[] = [
+    'maintenance', 'cleaning', 'operations', 'parcels', 'messages', 'announcements',
+    'archives', 'accounting', 'ledger', 'leasing', 'security',
+  ];
 
   const VIEW_LABELS: Record<string, string> = {
     tenants: terms.tenantLabel || 'ผู้เช่า',
     maintenance: 'แจ้งซ่อม',
     cleaning: terms.isMarket ? 'ดูแลตลาด/ขยะ' : 'งานแม่บ้าน',
-    operations: 'ระบบจัดการ',
+    operations: 'แจ้งซ่อม & บริการ',
     payments: 'การชำระเงิน',
+    parcels: 'พัสดุ',
+    messages: 'แชท LINE',
+    announcements: 'ประกาศ & ตอบอัตโนมัติ',
     archives: 'คลังเอกสาร',
+    accounting: 'ภาพรวมการเงิน',
+    ledger: 'สมุดบัญชี',
+    leasing: 'สัญญา & ปล่อยเช่า',
+    security: 'ความปลอดภัย',
   };
 
   // This account's alerts, live (the bell, the pop-ups). A housekeeper session has none: housekeepers hear on LINE.
@@ -738,14 +764,20 @@ function App() {
     ['collections', 'เก็บเงิน'], ['recording', 'จดมิเตอร์'], ['summary', 'บิล'], ['payments', 'ชำระเงิน'], ['messages', 'ข้อความ'],
   ];
   const bottomNavItems = BOTTOM_NAV.flatMap(([id, short]) => {
-    const item = visibleNavItems.find(i => i.id === id);
-    return item ? [{ ...item, short }] : [];
+    const item = allowedNavItems.find(i => i.id === id);
+    if (!item) return [];
+    if (!maidSession && !hasPaidSubscription && START_ONLY_VIEWS.includes(id)) return [];
+    return [{ ...item, short }];
   }).slice(0, 5);
 
   const navGroups = groupNav(visibleNavItems, navGroupDefs(terms.isMarket));
   const activeNavGroupId = groupOfView(navGroups, currentView);
+  const hiddenAdvancedCount = maidSession ? 0 : allowedNavItems.filter(i => ADVANCED_NAV_IDS.includes(i.id) && i.id !== currentView).length;
+  const hiddenAdvancedBadge = maidSession ? 0 : allowedNavItems
+    .filter(i => ADVANCED_NAV_IDS.includes(i.id) && i.id !== currentView)
+    .reduce((n, i) => n + badgeOf(i.id), 0);
   const NAV_GROUP_ICONS: Record<string, React.ElementType> = {
-    property: terms.isMarket ? Store : Home, leasing: KeyRound, billing: CreditCard, accounting: BookOpen,
+    property: terms.isMarket ? Store : Building2, leasing: Users, billing: ReceiptText, accounting: BarChart3,
     service: Wrench, residents: MessageSquare, system: SettingsIcon, overview: LayoutDashboard,
   };
 
@@ -802,15 +834,11 @@ function App() {
 
   const handleMonthChange = (newMonth: string) => {
     const current = getCurrentMonth();
-    const currentY = parseInt(current.split('-')[0], 10);
-    const currentM = parseInt(current.split('-')[1], 10);
-    const newY = parseInt(newMonth.split('-')[0], 10);
-    const newM = parseInt(newMonth.split('-')[1], 10);
-    
-    const monthDiff = (currentY - newY) * 12 + (currentM - newM);
-
-    if (monthDiff > 6) {
-      alert('ระบบรองรับการดูบิลย้อนหลังได้สูงสุด 6 เดือนเท่านั้น');
+    const [currentY, currentM] = current.split('-').map(Number);
+    const [newY, newM] = newMonth.split('-').map(Number);
+    const futureMonths = (newY - currentY) * 12 + (newM - currentM);
+    if (futureMonths > 2) {
+      toast.error('ยังเลือกดูล่วงหน้าเกิน 2 เดือนไม่ได้');
       return;
     }
     setCurrentMonth(newMonth);
@@ -834,83 +862,91 @@ function App() {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        height: '100vh', flexDirection: 'column', gap: '1rem',
-        padding: '2rem', textAlign: 'center',
-        background: 'linear-gradient(135deg, #1a0a0a 0%, #2d0000 100%)'
+        minHeight: '100vh', padding: '1.5rem',
+        background: 'var(--color-gray-50, #F4F7FB)',
       }}>
         <div style={{
-          width: 80, height: 80, borderRadius: '50%',
-          background: 'rgba(220,38,38,0.15)', border: '2px solid rgba(220,38,38,0.3)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}><Ban size={40} color="#F87171" /></div>
-        <h2 style={{ color: '#F87171', fontWeight: 800, fontSize: '1.5rem', marginBottom: '0.25rem' }}>บัญชีถูกระงับ</h2>
-        <p style={{ color: '#8FA3B8', maxWidth: '380px', lineHeight: 1.7 }}>
-          บัญชีของคุณถูกระงับโดยผู้ดูแลระบบ
-          หากคิดว่าเป็นการผิดพลาด กรุณาติดต่อทีมสนับสนุน
-        </p>
-        <button
-          className="btn"
-          onClick={logout}
-          style={{ marginTop: '1rem', background: '#DC2626', color: '#fff', padding: '0.75rem 2rem', borderRadius: '12px' }}
-        >
-          ออกจากระบบ
-        </button>
+          width: '100%', maxWidth: '420px', background: 'var(--color-white, #FFFFFF)',
+          border: '1px solid var(--color-gray-200, #DCE5EF)', borderRadius: '12px',
+          padding: '2rem 1.75rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem',
+        }}>
+          <div style={{
+            width: 56, height: 56, borderRadius: '12px',
+            background: 'var(--color-danger-ultra-light, rgba(198, 40, 40, 0.08))',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Ban size={28} color="var(--color-danger, #C62828)" />
+          </div>
+          <h2 style={{ color: 'var(--color-gray-900, #102A43)', fontWeight: 600, fontSize: '1.375rem', margin: 0 }}>บัญชีถูกระงับการใช้งาน</h2>
+          <p style={{ color: 'var(--color-gray-600, #3E5872)', fontSize: '0.875rem', lineHeight: 1.65, margin: 0 }}>
+            บัญชีของคุณถูกระงับโดยผู้ดูแลระบบ หากคิดว่าเป็นการผิดพลาด กรุณาติดต่อทีมสนับสนุน
+          </p>
+          <button type="button" className="btn btn-outline" onClick={logout} style={{ marginTop: '0.5rem', width: '100%', justifyContent: 'center' }}>
+            <LogOut size={16} /> ออกจากระบบ
+          </button>
+        </div>
       </div>
     );
   }
 
-  // Paid plan expired → show renewal wall.
-  // Paid plans are one-time payments that don't auto-renew, so once the period
-  // lapses the user must pay again to keep using the app.
-  if (user && isPaidExpired) {
+  // Paid plan expired → offer renewal OR safe fallback to Free mode so owners never lose access to their own data.
+  if (user && isPaidExpired && !continueAsFree) {
     return (
       <div style={{
         display: 'flex', alignItems: 'center', justifyContent: 'center',
-        minHeight: '100vh', flexDirection: 'column', gap: '1.25rem',
-        padding: '2rem', textAlign: 'center',
-        background: 'linear-gradient(135deg, #0F0C29 0%, #302B63 50%, #24243E 100%)'
+        minHeight: '100vh', padding: '1.5rem',
+        background: 'var(--color-gray-50, #F4F7FB)',
       }}>
         <div style={{
-          width: 80, height: 80, borderRadius: '50%',
-          background: 'rgba(15, 76, 129,0.15)', border: '2px solid rgba(15, 76, 129,0.3)',
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-        }}><Clock size={40} color="#3D8FD6" /></div>
-        <h2 style={{ color: '#F87171', fontWeight: 800, fontSize: '1.6rem', margin: 0 }}>
-          แพ็กเกจหมดอายุแล้ว
-        </h2>
-        <p style={{ color: '#8FA3B8', maxWidth: '400px', lineHeight: 1.7, margin: 0 }}>
-          แพ็กเกจของคุณครบรอบการใช้งานแล้ว<br />ต่ออายุเพื่อใช้งานต่อได้เลย
-        </p>
-        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', justifyContent: 'center', marginTop: '0.5rem' }}>
-          <button
-            className="btn btn-primary"
-            id="upgrade-from-expired"
-            onClick={() => {
-              // Mount a temporary pricing page overlay
-              const overlay = document.getElementById('expired-pricing-overlay');
-              if (overlay) overlay.style.display = 'block';
-            }}
-            style={{
-              background: 'linear-gradient(135deg, #0F4C81, #E8740C)',
-              border: 'none', padding: '0.875rem 2rem',
-              borderRadius: '14px', color: '#fff',
-              fontWeight: 700, fontSize: '1rem', cursor: 'pointer',
-              display: 'flex', alignItems: 'center', gap: '0.5rem',
-              boxShadow: '0 4px 24px rgba(15, 76, 129,0.4)',
-            }}
-          >
-            <Zap size={18} /> ดูแพ็กเกจ
-          </button>
-          <button
-            className="btn"
-            onClick={logout}
-            style={{
-              background: 'rgba(255,255,255,0.1)', border: '1px solid rgba(255,255,255,0.15)',
-              color: 'rgba(255,255,255,0.6)', padding: '0.875rem 1.5rem',
-              borderRadius: '14px', cursor: 'pointer',
-            }}
-          >
-            ออกจากระบบ
+          width: '100%', maxWidth: '440px', background: 'var(--color-white, #FFFFFF)',
+          border: '1px solid var(--color-gray-200, #DCE5EF)', borderRadius: '12px',
+          padding: '2rem 1.75rem', textAlign: 'center', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '1rem',
+          boxShadow: '0 1px 2px rgba(16, 42, 67, 0.05)',
+        }}>
+          <div style={{
+            width: 56, height: 56, borderRadius: '12px',
+            background: 'var(--color-warning-ultra-light, rgba(245, 158, 46, 0.14))',
+            display: 'flex', alignItems: 'center', justifyContent: 'center',
+          }}>
+            <Clock size={28} color="var(--color-warning, #C2410C)" />
+          </div>
+          <span style={{
+            fontSize: '0.75rem', fontWeight: 500, padding: '2px 8px', borderRadius: '6px',
+            background: 'var(--color-warning-ultra-light, rgba(245, 158, 46, 0.14))',
+            color: 'var(--color-warning, #C2410C)',
+          }}>
+            ครบรอบการใช้งาน
+          </span>
+          <h2 style={{ color: 'var(--color-gray-900, #102A43)', fontWeight: 600, fontSize: '1.375rem', margin: 0 }}>
+            แพ็กเกจของคุณหมดอายุแล้ว
+          </h2>
+          <p style={{ color: 'var(--color-gray-600, #3E5872)', fontSize: '0.875rem', lineHeight: 1.65, margin: 0 }}>
+            ข้อมูลห้องพักและประวัติบิลทั้งหมดของคุณยังอยู่ครบถ้วน สามารถต่ออายุเพื่อเปิดใช้การส่งบิล LINE และฟีเจอร์อัตโนมัติต่อได้ทันที หรือเข้าดูข้อมูลเดิมในโหมดพื้นฐาน
+          </p>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.625rem', width: '100%', marginTop: '0.25rem' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              id="upgrade-from-expired"
+              onClick={() => {
+                const overlay = document.getElementById('expired-pricing-overlay');
+                if (overlay) overlay.style.display = 'block';
+              }}
+              style={{ width: '100%', justifyContent: 'center' }}
+            >
+              <Crown size={17} /> ต่ออายุแพ็กเกจ <ArrowRight size={16} />
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setContinueAsFree(true)}
+              style={{ width: '100%', justifyContent: 'center' }}
+            >
+              เข้าดูข้อมูลเดิม (โหมดพื้นฐานฟรี)
+            </button>
+          </div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={logout}>
+            <LogOut size={15} /> ออกจากระบบ
           </button>
         </div>
         {/* Pricing overlay for expired users */}
@@ -918,7 +954,7 @@ function App() {
           id="expired-pricing-overlay"
           style={{
             display: 'none', position: 'fixed', inset: 0,
-            background: 'var(--color-gray-50)', zIndex: 500, overflowY: 'auto',
+            background: 'var(--color-gray-50, #F4F7FB)', zIndex: 500, overflowY: 'auto',
           }}
         >
           <PricingPage
@@ -973,11 +1009,6 @@ function App() {
 
   // (Email verification is now optional — users can access immediately after signup)
   // A banner in Settings will prompt them to verify when convenient
-
-  // Plan tier checks
-  const hasPaidSubscription = planProfile ? isPaidLicense(planProfile.license) : false;
-  const maxBuildings = planProfile ? getMaxBuildings(planProfile.license) : 1;
-  const canAddBuilding = maxBuildings > 1 && !isStaff; // only the owner creates buildings
 
   // หน้าเลือกสาขา — before any branch's own data loads, so it shows skeleton cards instead of a spinner.
   // Shown even with one branch (the totals strip), and to anyone with no branch at all (the empty state).
@@ -1273,13 +1304,43 @@ function App() {
                   </div>
                 );
               })}
+          {!maidSession && !sidebarCollapsed && hiddenAdvancedCount > 0 && (
+            <button
+              type="button"
+              className="sb-more-btn"
+              onClick={toggleAdvancedNav}
+              aria-expanded={showAdvancedNav}
+            >
+              <Layers size={15} aria-hidden />
+              <span>{showAdvancedNav ? 'ย่อเมนูขั้นสูง' : `เครื่องมือขั้นสูง (+${hiddenAdvancedCount})`}</span>
+              {!showAdvancedNav && hiddenAdvancedBadge > 0 && (
+                <span className="nav-item-badge sb-count">{hiddenAdvancedBadge > 99 ? '99+' : hiddenAdvancedBadge}</span>
+              )}
+              <ChevronDown
+                size={14}
+                style={{ marginLeft: !showAdvancedNav && hiddenAdvancedBadge > 0 ? 4 : 'auto', transform: showAdvancedNav ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }}
+              />
+            </button>
+          )}
+          {!maidSession && !sidebarCollapsed && showAdvancedNav && hiddenAdvancedCount === 0 && (
+            <button
+              type="button"
+              className="sb-more-btn is-open"
+              onClick={toggleAdvancedNav}
+              aria-expanded={showAdvancedNav}
+            >
+              <Layers size={15} aria-hidden />
+              <span>ย่อเมนูขั้นสูง</span>
+              <ChevronDown size={14} style={{ marginLeft: 'auto', transform: 'rotate(180deg)', transition: 'transform 0.2s' }} />
+            </button>
+          )}
         </nav>
 
         {/* Upgrade nudge for free users */}
         {planProfile?.license === 'free' && !hasPaidSubscription && !sidebarCollapsed && (
           <button type="button" className="sidebar-upgrade-nudge sb-nudge" onClick={() => handleNavClick('pricing')}>
-            <strong><Zap size={14} aria-hidden /> {!isStaff && canStartTrial(profile) ? `ทดลองใช้ Pro ฟรี ${TRIAL_DAYS} วัน` : 'อัปเกรดแผน'}</strong>
-            <span>{!isStaff && canStartTrial(profile) ? 'ใช้ได้ทุกฟีเจอร์ ไม่ต้องผูกบัตร' : 'HorCare ฿399/เดือน · ฟีเจอร์ครบ'}</span>
+            <strong><Crown size={14} aria-hidden /> {!isStaff && canStartTrial(profile) ? `ทดลองใช้ Pro ฟรี ${TRIAL_DAYS} วัน` : 'อัปเกรดแพ็กเกจ'}</strong>
+            <span>{!isStaff && canStartTrial(profile) ? 'ใช้ได้ทุกฟีเจอร์ ไม่ต้องผูกบัตร' : 'เริ่มต้นเพียง ฿149/เดือน · ส่งบิล LINE'}</span>
           </button>
         )}
 
@@ -1371,74 +1432,56 @@ function App() {
         {/* Browser Notification Permission Banner */}
         {user && notifPermission === 'default' && !dismissedNotifBanner && (
           <div style={{
-            background: 'linear-gradient(135deg, rgba(10, 108, 194, 0.1), rgba(34, 163, 90, 0.08))',
-            border: '1px solid rgba(10, 108, 194, 0.25)',
-            borderRadius: '14px',
-            padding: '0.75rem 1.25rem',
-            marginBottom: '1.5rem',
+            background: 'var(--color-white, #FFFFFF)',
+            border: '1px solid var(--color-gray-200, #DCE5EF)',
+            borderRadius: '12px',
+            padding: '0.75rem 1rem',
+            marginBottom: '1.25rem',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            gap: '1rem',
+            gap: '0.875rem',
             flexWrap: 'wrap',
-            boxShadow: '0 4px 16px rgba(10, 108, 194, 0.08)',
           }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flex: 1, minWidth: '220px' }}>
               <div style={{
-                width: 36, height: 36, borderRadius: '10px',
-                background: 'rgba(10, 108, 194, 0.15)',
+                width: 36, height: 36, borderRadius: '8px',
+                background: 'var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08))',
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexShrink: 0,
               }}>
-                <Bell size={18} color="#0A6CC2" />
+                <Bell size={18} color="var(--color-primary, #0A6CC2)" />
               </div>
               <div>
-                <div style={{ fontWeight: 700, fontSize: '0.875rem', color: 'var(--color-text)' }}>
+                <div style={{ fontWeight: 600, fontSize: '0.875rem', color: 'var(--color-gray-900, #102A43)' }}>
                   เปิดรับการแจ้งเตือนจากเบราว์เซอร์
                 </div>
-                <div style={{ fontSize: '0.8rem', color: 'var(--color-gray-500)', lineHeight: 1.4 }}>
-                  เพื่อให้ระบบเตือนทันทีเมื่อมีสลิปใหม่หรือลูกหอแจ้งซ่อม
+                <div style={{ fontSize: '0.8125rem', color: 'var(--color-gray-500, #557089)', lineHeight: 1.45 }}>
+                  เตือนทันทีเมื่อผู้เช่าส่งสลิปใหม่หรือแจ้งซ่อมเข้ามา
                 </div>
               </div>
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexShrink: 0 }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexShrink: 0 }}>
               <button
+                type="button"
                 onClick={async () => {
                   await requestNotifPermission();
                 }}
                 className="btn btn-primary btn-sm"
-                style={{
-                  padding: '0.45rem 1rem',
-                  fontSize: '0.8125rem',
-                  borderRadius: '10px',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '0.35rem',
-                }}
               >
                 <Bell size={14} /> เปิดแจ้งเตือน
               </button>
               <button
+                type="button"
+                className="btn-icon"
                 onClick={() => {
                   setDismissedNotifBanner(true);
                   sessionStorage.setItem('horcare_dismiss_notif_banner', 'true');
                 }}
-                style={{
-                  background: 'none',
-                  border: 'none',
-                  color: 'var(--color-gray-400)',
-                  cursor: 'pointer',
-                  padding: '0.35rem',
-                  display: 'flex',
-                  alignItems: 'center',
-                  borderRadius: '6px',
-                }}
                 aria-label="ปิดการแจ้งเตือนนี้"
                 title="ปิดชั่วคราว"
               >
-                <X size={18} />
+                <X size={16} />
               </button>
             </div>
           </div>
@@ -1453,6 +1496,11 @@ function App() {
             ownerUid={orgUid}
             buildingId={activeBuildingId}
             onGo={view => handleNavClick(view)}
+            onOpenBankSetup={() => {
+              setSettingsInitialTab('billing');
+              setOpenSettingsBankModal(true);
+              setCurrentView('settings');
+            }}
           />
         )}
         {currentView === 'dashboard' && (
@@ -1727,6 +1775,9 @@ function App() {
             rooms={rooms}
             uid={orgUid}
             buildingId={activeBuildingId ?? undefined}
+            initialTab={settingsInitialTab}
+            openBankModal={openSettingsBankModal}
+            onBankModalHandled={() => setOpenSettingsBankModal(false)}
           />
         )}
 
@@ -1798,11 +1849,18 @@ function App() {
         </div>
       )}
 
-      {/* Feature locked modal (payments / tenants / maintenance / operations) */}
+      {/* Feature locked modal (Start+ features) */}
       {showFeatureLockedModal && (
         <FeatureLockedModal
           featureName={showFeatureLockedModal}
           onClose={() => setShowFeatureLockedModal(null)}
+          canStartTrial={!isStaff && canStartTrial(profile)}
+          onStartTrial={() => {
+            setShowFeatureLockedModal(null);
+            apiPost('trial', {})
+              .then(() => toast.success(`เริ่มทดลองใช้ HorCare Pro ฟรี ${TRIAL_DAYS} วันแล้ว ใช้ได้ทุกฟีเจอร์`))
+              .catch(() => setCurrentView('pricing'));
+          }}
           onUpgrade={() => {
             setShowFeatureLockedModal(null);
             setCurrentView('pricing');
@@ -1815,67 +1873,53 @@ function App() {
         const b = buildings.find(x => x.id === deleteBuildingConfirm);
         if (!b) return null;
         return (
-          <div
-            style={{
-              position: 'fixed', inset: 0,
-              background: 'rgba(0,0,0,0.55)',
-              backdropFilter: 'blur(4px)',
-              zIndex: 700,
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-              padding: '1rem',
-            }}
-            onClick={() => setDeleteBuildingConfirm(null)}
-          >
+          <div className="modal-overlay" onClick={() => setDeleteBuildingConfirm(null)}>
             <div
+              className="modal"
+              role="dialog"
+              aria-modal="true"
               onClick={e => e.stopPropagation()}
               style={{
-                maxWidth: '380px', width: '100%', background: '#fff',
-                borderRadius: '20px', overflow: 'hidden',
-                boxShadow: '0 24px 60px rgba(0,0,0,0.4)',
+                maxWidth: '400px', width: '100%', background: 'var(--color-white, #FFFFFF)',
+                border: '1px solid var(--color-gray-200, #DCE5EF)',
+                borderRadius: '12px', padding: '1.5rem',
+                boxShadow: '0 24px 48px -12px rgba(16, 42, 67, 0.24)',
               }}
             >
-              <div style={{
-                background: 'linear-gradient(135deg, #DC2626, #EF4444)',
-                padding: '1.75rem 1.5rem', textAlign: 'center',
-              }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
                 <div style={{
-                  width: 64, height: 64, borderRadius: '50%',
-                  background: 'rgba(255,255,255,0.2)',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  margin: '0 auto 0.75rem',
+                  width: 42, height: 42, borderRadius: '10px',
+                  background: 'var(--color-danger-ultra-light, rgba(198, 40, 40, 0.08))',
+                  display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                 }}>
-                  <TrashIcon size={28} color="#fff" />
+                  <TrashIcon size={20} color="var(--color-danger, #C62828)" />
                 </div>
-                <h3 style={{ color: '#fff', fontWeight: 800, fontSize: '1.1rem', margin: '0 0 0.25rem' }}>
-                  ลบตึก "{b.name}"?
+                <h3 style={{ color: 'var(--color-gray-900, #102A43)', fontWeight: 600, fontSize: '1.125rem', margin: 0 }}>
+                  ลบสาขา “{b.name}”?
                 </h3>
-                <p style={{ color: 'rgba(255,255,255,0.85)', fontSize: '0.8125rem', margin: 0 }}>
-                  ข้อมูลทั้งหมดในตึกนี้จะถูกลบ และไม่สามารถย้อนกลับได้
-                </p>
               </div>
-              <div style={{ padding: '1.25rem 1.5rem', display: 'flex', gap: '0.75rem' }}>
+              <p style={{ color: 'var(--color-gray-600, #3E5872)', fontSize: '0.875rem', lineHeight: 1.6, margin: '0 0 1.25rem' }}>
+                ข้อมูลห้องพักและบิลในสาขานี้จะถูกลบออกจากรายการ และไม่สามารถย้อนกลับได้
+              </p>
+              <div style={{ display: 'flex', gap: '0.625rem' }}>
                 <button
+                  type="button"
+                  className="btn btn-outline"
                   onClick={() => setDeleteBuildingConfirm(null)}
-                  style={{
-                    flex: 1, padding: '0.75rem', borderRadius: '10px',
-                    background: 'none', border: '1px solid #DCE5EF',
-                    cursor: 'pointer', fontWeight: 600, color: '#557089',
-                  }}
+                  style={{ flex: 1, justifyContent: 'center' }}
                 >
                   ยกเลิก
                 </button>
                 <button
+                  type="button"
+                  className="btn"
                   onClick={() => handleDeleteBuilding(deleteBuildingConfirm)}
                   style={{
-                    flex: 2, padding: '0.75rem', borderRadius: '10px',
-                    background: 'linear-gradient(135deg, #DC2626, #EF4444)',
-                    border: 'none', cursor: 'pointer',
-                    fontWeight: 700, color: '#fff', fontSize: '0.9rem',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem',
-                    boxShadow: '0 4px 16px rgba(220,38,38,0.4)',
+                    flex: 1.4, justifyContent: 'center',
+                    background: 'var(--color-danger, #C62828)', color: '#FFFFFF', border: 'none',
                   }}
                 >
-                  <TrashIcon size={16} /> ลบตึก
+                  <TrashIcon size={15} /> ยืนยันลบสาขา
                 </button>
               </div>
             </div>
