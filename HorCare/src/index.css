@@ -6767,6 +6767,27 @@ html.dark .plan-unit.tone-bad { border-color: rgba(227, 93, 93, 0.5); }
 
 /* team OA: LIFF registration */
 .oa-liff { margin-top: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--color-gray-100); }
+.oa-menu { display: flex; flex-direction: column; gap: var(--space-2); padding-top: var(--space-3); border-top: 1px solid var(--color-gray-100); }
+.oa-menu .oa-step-title { display: flex; align-items: center; gap: 6px; }
+.oa-menu-kinds { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2); }
+.oa-menu-kind { position: relative; display: flex; align-items: center; gap: var(--space-3); padding: var(--space-2); border: 1px solid var(--color-gray-200); border-radius: var(--radius-md); cursor: pointer; background: var(--color-white); }
+.oa-menu-kind.is-on { border-color: var(--color-primary); box-shadow: 0 0 0 1px var(--color-primary); }
+.oa-menu-kind input { position: absolute; opacity: 0; pointer-events: none; }
+.oa-menu-kind img { flex: none; width: 112px; aspect-ratio: 2500 / 1686; object-fit: cover; border-radius: 6px; background: var(--color-gray-100); }
+.oa-menu-kind span { display: flex; flex-direction: column; gap: 2px; min-width: 0; font-size: 0.8125rem; }
+.oa-menu-kind small { color: var(--color-gray-500); font-size: 0.75rem; line-height: 1.4; }
+@media (max-width: 520px) { .oa-menu-kinds { grid-template-columns: 1fr; } }
+/* Settings → บอทในกลุ่ม LINE */
+.lg-code { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); padding: var(--space-3); border: 1px dashed var(--color-gray-300); border-radius: var(--radius-md); }
+.lg-code .mono { font-size: 1.25rem; font-weight: 700; letter-spacing: 0.04em; }
+.lg-list { list-style: none; margin: var(--space-4) 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-3); }
+.lg-item { padding: var(--space-3) var(--space-4); border: 1px solid var(--color-gray-200); border-radius: var(--radius-md); }
+.lg-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.lg-label { margin: var(--space-2) 0 6px; font-size: 0.75rem; font-weight: 600; color: var(--color-gray-500); }
+.lg-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lg-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid var(--color-gray-200); border-radius: 999px; font-size: 0.8125rem; cursor: pointer; background: var(--color-white); }
+.lg-chip.is-on { border-color: #06C755; background: #E9F9EF; color: #05813A; }
+.lg-chip input { width: 14px; height: 14px; margin: 0; }
 
 /* ===== Unit categories (one branch, several kinds of property) ===== */
 .unit-cat-filter { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 0.625rem; padding-top: 0.625rem; border-top: 1px solid var(--color-border, #DCE5EF); }

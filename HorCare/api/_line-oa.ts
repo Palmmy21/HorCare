@@ -6,7 +6,10 @@
  * `line_oas/{id}` is backend only (the rules' catch-all denies clients). The id doubles as the webhook address, and the
  * channel secret and access token are stored encrypted (AES-256-GCM, key in LINE_OA_ENC_KEY: 32 bytes, base64).
  *
- * /api/line-oa: status | connect | disconnect | liff_setup | liff_remove. Changing it affects every property of the team, so it is owner only.
+ * /api/line-oa: status | connect | disconnect | liff_setup | liff_remove | rich_menu_install | rich_menu_remove.
+ * Changing it affects every property of the team, so it is owner only.
+ *
+ * Rich menu: a menu belongs to one OA, so the team's OA has none until HorCare makes one there (api/_oa-rich-menu.ts).
  *
  * LIFF (scan a QR, registered — nothing to send): a LINE user id belongs to one provider, so a team's OA needs its own LIFF
  * app on a LINE Login channel in the same provider. The owner pastes that channel's id and secret (liff_setup); HorCare
@@ -19,6 +22,7 @@ import { admin, db } from './_firebase.js';
 import { appBaseUrl } from './_app-url.js';
 import { writeAudit } from './_audit.js';
 import { authorize } from './_rbac.js';
+import { installOaMenu, isOaMenuKind, oaMenuState, OaMenuError, removeOaMenu, type OaMenuKind } from './_oa-rich-menu.js';
 
 export const config = { maxDuration: 20 };
 
@@ -150,12 +154,21 @@ async function liveWebhook(id: string): Promise<{ webhook_active: boolean | null
 }
 
 interface Body {
-    action?: 'status' | 'connect' | 'disconnect' | 'liff_setup' | 'liff_remove';
+    action?: 'status' | 'connect' | 'disconnect' | 'liff_setup' | 'liff_remove' | 'rich_menu_install' | 'rich_menu_remove';
     owner_uid?: string; building_id?: string; channel_secret?: unknown; access_token?: unknown;
-    login_channel_id?: unknown; login_channel_secret?: unknown;
+    login_channel_id?: unknown; login_channel_secret?: unknown; menu?: unknown;
 }
 
 const webhookUrl = (id: string) => `${appBaseUrl()}/api/line-team-webhook/${id}`;
+
+/** The menu that fits the team: the market one when every property is a market, else the tenant one. */
+async function suggestedMenu(ownerUid: string): Promise<OaMenuKind> {
+    const buildings = await db.collection(`users/${ownerUid}/buildings`).get();
+    if (buildings.empty) return 'tenant';
+    const types = await Promise.all(buildings.docs.map(async b => b.data().building_type
+        ?? (await db.doc(`users/${ownerUid}/buildings/${b.id}/data/config`).get()).data()?.building_type));
+    return types.every(t => t === 'market') ? 'market' : 'tenant';
+}
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
@@ -176,9 +189,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // Asked of LINE each time, so the page can say what is still left to do in LINE's own console:
         // "Use webhook" can only be switched on there, and someone may have pointed the webhook elsewhere since.
         const live = await liveWebhook(current!.id);
+        const oa = live.token_valid === false ? null : await loadTeamOa(current!.id);
+        const [menu, suggested] = await Promise.all([
+            oa ? oaMenuState(oa.token) : Promise.resolve({ menu: null, kind: null }),
+            suggestedMenu(ctx.ownerUid),
+        ]);
         res.status(200).json({
             connected: true, oa_id: d.oa_id, display_name: d.display_name, connected_at: d.connected_at, webhook_url: webhookUrl(current!.id),
             ...live,
+            rich_menu: menu.menu, rich_menu_kind: menu.kind ?? null, suggested_menu: suggested,
             liff_id: d.liff_id ?? null, login_channel_id: d.login_channel_id ?? null, liff_endpoint: liffEndpoint(current!.id),
         });
         return;
@@ -235,11 +254,38 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
     }
 
+    if (body.action === 'rich_menu_install' || body.action === 'rich_menu_remove') {
+        if (!current) { res.status(409).json({ error: 'not_connected' }); return; }
+        const oa = await loadTeamOa(current.id, { fresh: true });
+        if (!oa) { res.status(409).json({ error: 'not_connected' }); return; }
+        if (body.action === 'rich_menu_remove') {
+            await removeOaMenu(oa.token);
+            await audit('team OA rich menu removed', String(current.data().oa_id));
+            res.status(200).json({ ok: true, rich_menu: 'none' });
+            return;
+        }
+        const kind: OaMenuKind = isOaMenuKind(body.menu) ? body.menu : await suggestedMenu(ctx.ownerUid);
+        try {
+            const id = await installOaMenu(oa.token, kind);
+            await current.ref.update({ rich_menu_id: id, rich_menu_kind: kind, rich_menu_set_at: new Date().toISOString() });
+            await audit(`team OA rich menu installed (${kind})`, String(current.data().oa_id));
+            res.status(200).json({ ok: true, rich_menu: 'horcare', rich_menu_kind: kind });
+        } catch (e) {
+            const err = e instanceof OaMenuError ? e : new OaMenuError('menu_failed');
+            console.error('[line-oa] rich menu:', err.code, err.status);
+            res.status(err.status === 401 ? 400 : 502).json({ error: err.status === 401 ? 'invalid_token' : err.code });
+        }
+        return;
+    }
+
     if (body.action === 'disconnect') {
         if (!current) { res.status(200).json({ ok: true }); return; }
         // their token is the only way to reach these tenants: dropping it would silently stop their bills
         const rooms = await roomsOn(ctx.ownerUid, current.id);
         if (rooms > 0) { res.status(409).json({ error: 'rooms_linked', rooms }); return; }
+        // best effort: HorCare's menu would otherwise keep sending words nobody answers
+        const oa = await loadTeamOa(current.id, { fresh: true });
+        if (oa) await removeOaMenu(oa.token).catch(() => undefined);
         await current.ref.delete();
         cache.delete(current.id);
         await audit('team LINE OA disconnected', String(current.data().oa_id));

@@ -45,6 +45,7 @@ import ListingSettingsSection from './ListingSettingsSection';
 import { residentOaId } from '../../utils/lineOa';
 import LineOaCard from './LineOaCard';
 import OwnerLineSection from './OwnerLineSection';
+import LineGroupSection from './LineGroupSection';
 import PosLineCard from '../PosCare/PosLineCard';
 import { toast } from 'react-hot-toast';
 import horcareLogo from '../../assets/horcare_logo.png';
@@ -1554,6 +1555,7 @@ export default function Settings(props: SettingsProps) {
             {uid && <LineOaCard ownerUid={uid} buildingId={buildingId} />}
             <ListingSettingsSection config={config} ownerUid={uid} buildingId={buildingId} />
             <OwnerLineSection ownerUid={uid} />
+            <LineGroupSection ownerUid={uid} />
             {uid && <div className="settings-section"><PosLineCard ownerUid={uid} /></div>}
 
             {/* LINE Integration */}

@@ -6,6 +6,7 @@
  *     HCS- code from the manager, or an admin's HCO- code from the app.
  *   • Linked: the rich menu for the person's job (see _staff-menu.ts). Its buttons send the words handled here, and each
  *     answer is one sentence with one big button — งานของฉัน, ส่งงาน, จดมิเตอร์ for staff; งานทั้งหมด, ทีมงาน for admins.
+ * Groups: the OA can be invited into the team's own LINE group — every group event goes to api/_line-groups.ts.
  * Job notifications are pushed from api/_notify.ts using the same channel. Figures (#ยอด / #ค้าง / #ห้องว่าง) still answer
  * a linked account that may see finances (_owner-line.ts), but are not part of any menu.
  */
@@ -18,6 +19,7 @@ import { isOwnerLinkCode } from '../src/shared/ownerCommands.js';
 import { issuePortalLink } from './_staff-portal.js';
 import { staffIdentity, syncStaffMenu, type LineIdentity } from './_staff-menu.js';
 import { appBaseUrl } from './_app-url.js';
+import { handleGroupEvent } from './_line-groups.js';
 import {
     ADMIN_ONLY, METER_HOUSEKEEPING_ONLY, NOT_LINKED, linkCard, parseStaffCommand, quickLabels, type StaffCommand,
 } from '../src/shared/staffBot.js';
@@ -98,7 +100,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     interface LineEvent {
         type?: string;
         replyToken?: string;
-        source?: { userId?: string };
+        source?: { type?: string; userId?: string; groupId?: string; roomId?: string };
         message?: { type?: string; text?: string };
     }
     let events: LineEvent[] = [];
@@ -106,6 +108,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     const token = staffLineToken();
     await Promise.all(events.map(async (event) => {
+        // a group or a multi-person chat: the group bot, which answers only its commands
+        if (event.source?.type === 'group' || event.source?.type === 'room') { await handleGroupEvent(event, token); return; }
         const lineUserId: string | undefined = event.source?.userId;
         const replyToken: string | undefined = event.replyToken;
         if (!lineUserId || !replyToken) return;

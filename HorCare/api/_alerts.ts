@@ -124,6 +124,9 @@ export async function raiseAlert(input: AlertInput): Promise<{ recipients: numbe
             }
         }));
         if (input.line && told.length) pushed += await pushToLinkedAdmins(input, told);
+        // the team's LINE groups that asked for this kind (api/_line-groups.ts)
+        const { pushToGroups } = await import('./_line-groups.js');
+        pushed += await pushToGroups(input);
     } catch (err) {
         console.error('[alerts] failed:', (err as Error).message);
     }

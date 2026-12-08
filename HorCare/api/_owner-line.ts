@@ -71,16 +71,38 @@ async function visibleProperties(b: Binding): Promise<{ id: string; name: string
         if (!m || m.status !== 'active' || !isRole(m.role) || !permissionsForRole(m.role).includes('finance.read')) return [];
         allowed = (m.property_ids ?? []).includes('*') ? '*' : (m.property_ids ?? []);
     }
-    const owner = (await db.doc(`users/${b.owner_uid}`).get()).data();
+    return propertiesOf(b.owner_uid, allowed);
+}
+
+/** An account's properties by id → name (`allowed` narrows them). Empty when the account is banned. */
+export async function propertiesOf(ownerUid: string, allowed: '*' | string[]): Promise<{ id: string; name: string }[]> {
+    const owner = (await db.doc(`users/${ownerUid}`).get()).data();
     if (owner?.status === 'banned') return [];
-    const snap = await db.collection(`users/${b.owner_uid}/buildings`).get();
+    const snap = await db.collection(`users/${ownerUid}/buildings`).get();
     const out: { id: string; name: string }[] = [];
     for (const d of snap.docs) {
         if (allowed !== '*' && !allowed.includes(d.id)) continue;
-        const cfg = (await db.doc(`users/${b.owner_uid}/buildings/${d.id}/data/config`).get()).data();
+        const cfg = (await db.doc(`users/${ownerUid}/buildings/${d.id}/data/config`).get()).data();
         out.push({ id: d.id, name: cfg?.bill_customization?.dorm_name || (d.data() as { name?: string }).name || 'อาคาร' });
     }
     return out;
+}
+
+/** The month's figures, one text per property (at most 10): what #ยอด, #ค้าง and #ห้องว่าง answer. */
+export async function figureTexts(ownerUid: string, props: { id: string; name: string }[], cmd: 'summary' | 'unpaid' | 'vacant'): Promise<string[]> {
+    const today = todayTh();
+    const month = today.slice(0, 7);
+    const parts: string[] = [];
+    for (const p of props.slice(0, 10)) {
+        const base = `users/${ownerUid}/buildings/${p.id}`;
+        if (cmd === 'vacant') {
+            parts.push(formatVacant(p.name, await vacantRooms(ownerUid, p.id, false)));
+            continue;
+        }
+        const bills = (await db.collection(`${base}/bills`).where('month', '==', month).get()).docs.map(d => d.data() as BillFacts);
+        parts.push(cmd === 'summary' ? formatSummary(p.name, thaiMonthLabel(month), monthFigures(bills, today)) : formatUnpaid(p.name, bills));
+    }
+    return parts;
 }
 
 /** A LINE user sends their HCO- code to the staff OA. */
@@ -126,18 +148,7 @@ export async function handleOwnerCommand(lineUserId: string, raw: string): Promi
         return [text('บัญชีนี้ไม่มีสิทธิ์แล้ว จึงเลิกเชื่อม LINE ให้อัตโนมัติ')];
     }
 
-    const today = todayTh();
-    const month = today.slice(0, 7);
-    const parts: string[] = [];
-    for (const p of props.slice(0, 10)) {
-        const base = `users/${binding.owner_uid}/buildings/${p.id}`;
-        if (cmd === 'vacant') {
-            parts.push(formatVacant(p.name, await vacantRooms(binding.owner_uid, p.id, false)));
-            continue;
-        }
-        const bills = (await db.collection(`${base}/bills`).where('month', '==', month).get()).docs.map(d => d.data() as BillFacts);
-        parts.push(cmd === 'summary' ? formatSummary(p.name, thaiMonthLabel(month), monthFigures(bills, today)) : formatUnpaid(p.name, bills));
-    }
+    const parts = await figureTexts(binding.owner_uid, props, cmd);
     // one bubble per property keeps each under LINE's length limit; LINE takes at most 5 messages per reply
     const shown = parts.slice(0, 5);
     return shown.map((p, i) => text(p, i === shown.length - 1));

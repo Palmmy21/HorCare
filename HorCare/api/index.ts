@@ -84,6 +84,7 @@ async function dispatch(route: string | undefined, req: VercelRequest, res: Verc
         case 'trial': return (await import('./_trial.js')).default(req, res);
         case 'listing': return (await import('./_listing.js')).default(req, res);
         case 'owner-line': return (await import('./_owner-line.js')).default(req, res);
+        case 'line-groups': return (await import('./_line-groups.js')).default(req, res);
         case 'import-map': return (await import('./_import-map.js')).default(req, res);
         case 'staff-portal': return (await import('./_staff-portal.js')).default(req, res);
         case 'alerts': return (await import('./_alerts.js')).default(req, res);

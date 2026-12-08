@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, Check, CheckCircle2, ChevronDown, ExternalLink, Loader2, MessageCircle, RefreshCw, Unplug } from 'lucide-react';
+import { AlertTriangle, Check, CheckCircle2, ChevronDown, ExternalLink, LayoutGrid, Loader2, MessageCircle, RefreshCw, Unplug } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiPost, ApiError } from '../../utils/api';
 import { readyToConnect, routePasted, setupProblem } from '../../shared/lineOaSetup';
@@ -17,7 +17,17 @@ interface Status {
     /** the team's LIFF app, when set up (api/_line-oa.ts liff_setup) */
     liff_id?: string | null;
     login_channel_id?: string | null;
+    /** the OA's default rich menu as LINE's API sees it (api/_oa-rich-menu.ts); null = could not ask */
+    rich_menu?: 'horcare' | 'other' | 'none' | null;
+    rich_menu_kind?: MenuKind | null;
+    suggested_menu?: MenuKind;
 }
+
+type MenuKind = 'tenant' | 'market';
+const MENU_INFO: Record<MenuKind, { label: string; buttons: string }> = {
+    tenant: { label: 'เมนูผู้เช่า (หอพัก / ห้องเช่า)', buttons: 'บิล · ส่งสลิป · พอร์ทัล · ประกาศ · แจ้งซ่อม · ช่วยเหลือ' },
+    market: { label: 'เมนูผู้ค้า (ตลาด)', buttons: 'บิล · ส่งสลิป · แจ้งหยุด · ประกาศ · พอร์ทัล · ช่วยเหลือ' },
+};
 
 const CONSOLE_URL = 'https://developers.line.biz/console/';
 const MANAGER_URL = 'https://manager.line.biz/';
@@ -138,6 +148,78 @@ function LiffSetup({ ownerUid, buildingId, status, onChanged }: { ownerUid: stri
     );
 }
 
+const MENU_ERRORS: Record<string, string> = {
+    menu_image: 'โหลดรูปเมนูไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+    menu_invalid: 'LINE ไม่รับรูปแบบเมนูนี้ กรุณาติดต่อทีมงาน HorCare',
+    menu_failed: 'LINE สร้างเมนูไม่สำเร็จ กรุณาลองใหม่อีกครั้ง',
+    invalid_token: 'Channel access token ใช้ไม่ได้แล้ว กรุณาเชื่อม OA ใหม่',
+    not_connected: 'เชื่อม OA ก่อน แล้วค่อยติดตั้งเมนู',
+};
+
+/**
+ * The menu at the bottom of the chat. A rich menu belongs to one OA, so the team's own OA has none of HorCare's until
+ * it is made there: one button. A menu set this way is shown instead of one drawn in LINE OA Manager, hence the ask.
+ */
+function RichMenuSetup({ ownerUid, buildingId, status, onChanged }: { ownerUid: string; buildingId?: string; status: Status; onChanged: () => Promise<void> }) {
+    const [kind, setKind] = useState<MenuKind>(status.rich_menu_kind ?? status.suggested_menu ?? 'tenant');
+    const [busy, setBusy] = useState(false);
+    const [error, setError] = useState<string | null>(null);
+    const installed = status.rich_menu === 'horcare';
+
+    const install = async () => {
+        const warn = status.rich_menu === 'other'
+            ? 'OA นี้มีเมนูที่ตั้งผ่านระบบอื่นอยู่ เมนูของ HorCare จะแทนที่เมนูนั้น ดำเนินการต่อ?'
+            : 'เมนูของ HorCare จะแสดงแทนเมนูที่คุณออกแบบเองใน LINE OA Manager (ถ้ามี) ดำเนินการต่อ?';
+        if (!installed && !confirm(warn)) return;
+        setBusy(true);
+        setError(null);
+        try {
+            await apiPost('line-oa', { action: 'rich_menu_install', owner_uid: ownerUid, building_id: buildingId, menu: kind });
+            toast.success('ติดตั้งเมนู HorCare แล้ว ผู้เช่าเห็นเมนูใหม่ในแชทได้ทันที');
+            await onChanged();
+        } catch (e) {
+            const err = e as ApiError;
+            setError(MENU_ERRORS[err.code] ?? err.message ?? 'ติดตั้งไม่สำเร็จ');
+        } finally {
+            setBusy(false);
+        }
+    };
+    const remove = async () => {
+        if (!confirm('เอาเมนู HorCare ออก? แชทจะกลับไปแสดงเมนูที่ตั้งใน LINE OA Manager (ถ้ามี)')) return;
+        setBusy(true);
+        try { await apiPost('line-oa', { action: 'rich_menu_remove', owner_uid: ownerUid, building_id: buildingId }); toast.success('เอาเมนูออกแล้ว'); await onChanged(); }
+        catch (e) { toast.error((e as ApiError).message ?? 'ไม่สำเร็จ'); }
+        finally { setBusy(false); }
+    };
+
+    return (
+        <div className="oa-menu">
+            <div className="oa-step-title"><LayoutGrid size={16} aria-hidden /> เมนูด้านล่างแชท (Rich menu)</div>
+            <p className="form-hint">
+                {installed
+                    ? <>ติดตั้งแล้ว: {MENU_INFO[status.rich_menu_kind ?? kind].label} — ผู้เช่ากดปุ่มแทนการพิมพ์ได้</>
+                    : <>เมนูเป็นของแต่ละ OA จึงยังไม่มีเมนูของ HorCare ใน OA นี้ ติดตั้งแล้วผู้เช่ากดดูบิล ส่งสลิป แจ้งซ่อม และเรียกเจ้าหน้าที่ได้ในปุ่มเดียว ไม่ต้องพิมพ์</>}
+            </p>
+            <div className="oa-menu-kinds" role="radiogroup" aria-label="แบบเมนู">
+                {(Object.keys(MENU_INFO) as MenuKind[]).map(k => (
+                    <label key={k} className={`oa-menu-kind${kind === k ? ' is-on' : ''}`}>
+                        <input type="radio" name="oa-menu-kind" value={k} checked={kind === k} onChange={() => setKind(k)} />
+                        <img src={`/line/oa-${k}.png`} alt="" loading="lazy" />
+                        <span><strong>{MENU_INFO[k].label}</strong><small>{MENU_INFO[k].buttons}</small></span>
+                    </label>
+                ))}
+            </div>
+            {error && <div className="oa-alert" role="alert"><AlertTriangle size={16} aria-hidden /><span>{error}</span></div>}
+            <div className="oa-actions">
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy || (installed && status.rich_menu_kind === kind)} onClick={() => void install()}>
+                    {busy ? <Loader2 size={14} className="spin" aria-hidden /> : <LayoutGrid size={14} aria-hidden />} {installed ? 'เปลี่ยนเป็นเมนูนี้' : 'ติดตั้งเมนู HorCare'}
+                </button>
+                {installed && <button type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void remove()}>เอาเมนูออก</button>}
+            </div>
+        </div>
+    );
+}
+
 /**
  * Settings → การเชื่อมต่อ: a property that already has its own LINE Official Account connects it here. Tenants then
  * register, chat and receive bills through that OA, under the property's own name, instead of the shared HorCare OA.
@@ -232,6 +314,15 @@ export default function LineOaCard({ ownerUid, buildingId }: { ownerUid: string;
                                 ? <>เหลืออีกขั้นเดียว: เปิดสวิตช์ <strong>Use webhook</strong> ในแท็บ Messaging API ของ OA นี้ ไม่อย่างนั้นระบบจะไม่ได้รับข้อความจากผู้เช่า</>
                                 : <>สวิตช์ <strong>Use webhook</strong> เปิดอยู่</>}
                         </Check_>
+                        <Check_ ok={status.rich_menu == null ? null : status.rich_menu === 'horcare'}>
+                            {status.rich_menu === 'horcare' ? <>มีเมนู HorCare ด้านล่างแชทแล้ว</>
+                                : status.rich_menu == null ? <>ตรวจเมนูด้านล่างแชทไม่ได้ในตอนนี้</>
+                                    : <>ยังไม่มีเมนู HorCare ด้านล่างแชท: กด <strong>ติดตั้งเมนู HorCare</strong> ด้านล่าง</>}
+                        </Check_>
+                        <Check_ ok={!!status.liff_id}>
+                            {status.liff_id ? <>สแกน QR แล้วลงทะเบียนอัตโนมัติ (LIFF) เปิดอยู่</>
+                                : <>ยังไม่เปิดลงทะเบียนอัตโนมัติ (LIFF): ไม่บังคับ ผู้เช่ายังสแกน QR แล้วกดส่งรหัสในแชทเองได้ ตั้งค่าได้ด้านล่าง ใช้เวลาราว 5 นาที</>}
+                        </Check_>
                     </ul>
                     {status.webhook_active === false && (
                         <div className="oa-actions">
@@ -246,6 +337,7 @@ export default function LineOaCard({ ownerUid, buildingId }: { ownerUid: string;
                         <p>ถ้าเปิดไว้ ผู้เช่าจะได้ทั้งคำตอบจากบอท HorCare และข้อความอัตโนมัติของ LINE ซ้อนกัน เข้า LINE Official Account Manager → ตั้งค่า → ตั้งค่าการตอบกลับ แล้วปิด “ข้อความตอบกลับอัตโนมัติ” (ข้อความทักทายเปิดไว้ได้)</p>
                         <ExtLink href={MANAGER_URL}>เปิด LINE Official Account Manager</ExtLink>
                     </details>
+                    <RichMenuSetup key={`${status.rich_menu}-${status.rich_menu_kind}`} ownerUid={ownerUid} buildingId={buildingId} status={status} onChanged={load} />
                     <LiffSetup ownerUid={ownerUid} buildingId={buildingId} status={status} onChanged={load} />
                     <p className="form-hint">
                         QR ที่พิมพ์ไว้จะพาไป OA นี้อัตโนมัติ ไม่ต้องพิมพ์ใหม่ ผู้เช่าที่อยู่บน OA กลางยังรับบิลได้ตามเดิม จนกว่าจะสแกนใหม่และแอดมินอนุมัติ
