@@ -107,7 +107,7 @@ export default function CurrencyPage({ config, bills, onSaveConfig, canEdit = tr
             {fx.snap ? <>ที่มา {fx.snap.source} · อัตรา ณ {when(fx.snap.updated_at)} · ดึงเมื่อ {when(fx.snap.fetched_at)}</>
               : fx.error ? 'ดึงอัตราออนไลน์ไม่ได้ในขณะนี้ ตอนรับเงินยังกรอกอัตราเองได้' : 'กำลังดึงอัตราล่าสุด…'}
           </p>
-          <p className="be-hint" style={{ marginTop: 0 }}>เป็นอัตรากลางของตลาด (อัปเดตหลายครั้งต่อวัน) ไม่ใช่อัตรารับซื้อของธนาคาร ตอนรับเงินแก้เป็นอัตราที่ได้จริงได้</p>
+          <p className="be-hint" style={{ marginTop: 0 }}>เป็นอัตรากลางของตลาด (แหล่งข้อมูลฟรีอัปเดตวันละครั้ง) ไม่ใช่อัตรารับซื้อของธนาคาร ตอนรับเงินแก้เป็นอัตราที่ได้จริงได้</p>
 
           <div className="fx-table-wrap">
             <table className="fx-table">

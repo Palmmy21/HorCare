@@ -3,8 +3,8 @@
  * in a foreign currency is recorded with the amount received, the rate used and its baht value (paid_amount), so the
  * ledger, the bank reconciliation and every report keep working in THB.
  *
- * Rates: free public sources, tried in order, cached for 30 minutes. They are mid-market rates refreshed through the
- * day (not a bank's buying rate), so the owner can always type the rate the bank or money changer actually gave.
+ * Rates: free public sources, tried in order, cached for 30 minutes. They are mid-market rates the sources update about
+ * once a day (not a bank's buying rate), so the owner can always type the rate the bank or money changer actually gave.
  * Pure except fetchThbRates (network + optional cache).
  */
 
