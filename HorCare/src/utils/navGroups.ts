@@ -16,7 +16,7 @@ export function navGroupDefs(isMarket: boolean): NavGroupDef[] {
     // people first: the tenant list is daily work, the leasing pipeline is occasional
     { id: 'leasing', label: isMarket ? 'ผู้ค้าและสัญญา' : 'ผู้เช่าและสัญญา', items: ['tenants', 'leasing'] },
     // the monthly money flow in the order it is done: read meters → issue & send bills → take payment
-    { id: 'billing', label: 'เรียกเก็บและรับเงิน', items: ['recording', 'summary', 'invoices', 'collections', 'payments'] },
+    { id: 'billing', label: 'เรียกเก็บและรับเงิน', items: ['recording', 'summary', 'invoices', 'collections', 'payments', 'currency'] },
     { id: 'accounting', label: 'บัญชี', items: ['accounting', 'ledger', 'archives'] },
     { id: 'service', label: 'ซ่อมบำรุงและบริการ', // แจ้งซ่อม / งานแม่บ้าน are tabs of ระบบจัดการ; listed so the housekeeper portal's cleaning screen still has a home
       items: ['operations', 'maintenance', 'cleaning'] },

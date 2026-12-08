@@ -438,90 +438,159 @@ export function buildBillFlex(
     });
 }
 
+/** The receipt card's own words, per language (the rest come from _translations.ts). */
+const RECEIPT_TEXT: Record<BillLanguage, {
+    done: string; no: string; paid_on: string; method: string; received_in: string; rate: string; save: string; thanks: string;
+    methods: Record<'cash' | 'bank_transfer' | 'qr_gateway' | 'other', string>;
+}> = {
+    th: { done: 'ชำระเงินเรียบร้อย', no: 'เลขที่ใบเสร็จ', paid_on: 'วันที่ชำระ', method: 'ช่องทาง', received_in: 'รับเป็น', rate: 'อัตรา', save: 'บันทึกใบเสร็จรับเงิน', thanks: 'ขอบคุณที่ชำระตรงเวลา',
+        methods: { cash: 'เงินสด', bank_transfer: 'โอนเงิน', qr_gateway: 'QR / Payment', other: 'อื่นๆ' } },
+    en: { done: 'Payment received', no: 'Receipt no.', paid_on: 'Paid on', method: 'Method', received_in: 'Received as', rate: 'Rate', save: 'Save receipt', thanks: 'Thank you for your payment',
+        methods: { cash: 'Cash', bank_transfer: 'Bank transfer', qr_gateway: 'QR / Payment', other: 'Other' } },
+    my: { done: 'ငွေပေးချေပြီးပါပြီ', no: 'ဖြတ်ပိုင်းအမှတ်', paid_on: 'ပေးချေသည့်ရက်', method: 'နည်းလမ်း', received_in: 'လက်ခံငွေ', rate: 'နှုန်း', save: 'ဖြတ်ပိုင်း သိမ်းရန်', thanks: 'ကျေးဇူးတင်ပါသည်',
+        methods: { cash: 'ငွေသား', bank_transfer: 'ဘဏ်လွှဲ', qr_gateway: 'QR', other: 'အခြား' } },
+    zh: { done: '付款成功', no: '收据编号', paid_on: '付款日期', method: '付款方式', received_in: '实收', rate: '汇率', save: '保存收据', thanks: '感谢您的付款',
+        methods: { cash: '现金', bank_transfer: '银行转账', qr_gateway: '二维码支付', other: '其他' } },
+    lo: { done: 'ຊຳລະເງິນສຳເລັດ', no: 'ເລກທີໃບຮັບເງິນ', paid_on: 'ວັນທີຊຳລະ', method: 'ຊ່ອງທາງ', received_in: 'ຮັບເປັນ', rate: 'ອັດຕາ', save: 'ບັນທຶກໃບຮັບເງິນ', thanks: 'ຂອບໃຈທີ່ຊຳລະ',
+        methods: { cash: 'ເງິນສົດ', bank_transfer: 'ໂອນເງິນ', qr_gateway: 'QR', other: 'ອື່ນໆ' } },
+    vi: { done: 'Đã thanh toán', no: 'Số biên lai', paid_on: 'Ngày thanh toán', method: 'Hình thức', received_in: 'Nhận bằng', rate: 'Tỷ giá', save: 'Lưu biên lai', thanks: 'Cảm ơn bạn đã thanh toán',
+        methods: { cash: 'Tiền mặt', bank_transfer: 'Chuyển khoản', qr_gateway: 'QR', other: 'Khác' } },
+};
+
+const PAID = '#15803D';
+const PAID_WASH = '#E7F5EC';
+
+/** "USD 132.84" — decimals as the currency is written (no decimals for yen, kip, dong…). */
+function foreignAmount(code: string, amount: number): string {
+    const noDecimals = ['JPY', 'KRW', 'TWD', 'MMK', 'LAK', 'KHR', 'VND'].includes(code);
+    return `${code} ${amount.toLocaleString('en-US', noDecimals ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
 /**
- * ใบเสร็จรับเงิน — ส่งให้ลูกหออัตโนมัติเมื่อเจ้าของกดยืนยันการชำระ
- * โทนเขียว แยกจากบิล (น้ำเงิน) ให้รู้ทันทีว่าจ่ายสำเร็จแล้ว
+ * ใบเสร็จรับเงิน — sent to the tenant when a payment is confirmed. The same clean card as the bill (white, one accent),
+ * in green: "paid" at a glance, the amount, the receipt number, when and how it was paid (and in which currency, at
+ * what rate), every line, and a button that opens the A4 receipt to save as a picture or PDF.
  */
 export function buildReceiptFlex(
     bill: MonthlyBill,
     dormName: string,
     paidAt: Date,
-    opts: { lang?: BillLanguage; bilingual?: boolean; secLang?: BillLanguage } = {},
+    opts: { lang?: BillLanguage; bilingual?: boolean; secLang?: BillLanguage; receiptUrl?: string } = {},
 ): object {
-    const lang: BillLanguage = opts.lang || 'th';
-    const isBilingual = !!opts.bilingual;
-    const secLang: BillLanguage = opts.secLang || 'en';
-
+    const { lang, L } = labeler(opts);
+    const R = RECEIPT_TEXT[lang] ?? RECEIPT_TEXT.th;
     const monthFormatted = formatMonthLabel(bill.month as string, lang);
-    // วันที่ชำระตามเวลาไทย
+    // the day it was paid, Thai time
     const ict = new Date(paidAt.getTime() + 7 * 3600_000);
-    const paidDate = lang === 'th'
-        ? `${ict.getUTCDate()} ${THAI_MONTHS[ict.getUTCMonth() + 1]} ${ict.getUTCFullYear() + 543}`
-        : `${ict.getUTCDate()} ${formatMonthLabel(`${ict.getUTCFullYear()}-${String(ict.getUTCMonth() + 1).padStart(2, '0')}`, lang)}`;
+    const paidDate = `${ict.getUTCDate()} ${formatMonthLabel(`${ict.getUTCFullYear()}-${String(ict.getUTCMonth() + 1).padStart(2, '0')}`, lang)} · ${String(ict.getUTCHours()).padStart(2, '0')}:${String(ict.getUTCMinutes()).padStart(2, '0')}`;
+    const received = Number(bill.paid_amount ?? bill.total_bill) || 0;
+    const receiptNo = `RCT-${String(bill.month ?? '').replace('-', '')}-${String(bill.room_number ?? '').replace(/\s+/g, '')}`;
+    const method = (bill.payment_method ?? (bill.paid_method === 'auto' || bill.slip_image ? 'bank_transfer' : 'other')) as keyof typeof R.methods;
+    const fx = bill.paid_currency && bill.paid_currency !== 'THB' && Number(bill.paid_foreign_amount) > 0 && Number(bill.fx_rate) > 0
+        ? { code: String(bill.paid_currency), amount: Number(bill.paid_foreign_amount), rate: Number(bill.fx_rate) } : null;
+    const unit = t('unit_label', lang);
 
-    const row = (label: string, value: string, optsObj: object = {}) => ({
-        type: 'box', layout: 'horizontal', contents: [
-            { type: 'text', text: label, color: '#555555', size: 'sm', flex: 3 },
-            { type: 'text', text: value, size: 'sm', align: 'end', flex: 2 },
-        ], ...optsObj,
+    const items: object[] = [];
+    if (Number(bill.room_rent) > 0) items.push(itemRow(L('room_rent'), bill.room_rent));
+    if (!bill.rent_only) {
+        items.push(itemRow(L('electricity'), bill.elec_bill, `${(bill.elec_units ?? 0).toLocaleString('th-TH')} ${unit}`));
+        if (Number(bill.water_flat_amount) > 0) {
+            items.push(itemRow(L('water_flat'), bill.water_flat_amount));
+            if (Number(bill.water_excess_amount) > 0) items.push(itemRow(L('water_excess'), bill.water_excess_amount));
+        } else {
+            items.push(itemRow(L('water'), bill.water_bill, `${(bill.water_units ?? 0).toLocaleString('th-TH')} ${unit}`));
+        }
+    }
+    const fees = (bill.applied_common_fees ?? []).filter(f => Number(f.amount) > 0);
+    if (fees.length) fees.forEach(f => items.push(itemRow(f.name, f.amount)));
+    else if (Number(bill.common_fee) > 0) items.push(itemRow(L('common_fee'), bill.common_fee));
+    for (const a of bill.adjustments ?? []) if (Number(a.amount)) items.push(itemRow(a.label, a.amount));
+
+    /** label | value, small and quiet */
+    const info = (label: string, value: string, strong = false) => ({
+        type: 'box', layout: 'horizontal', spacing: 'md',
+        contents: [
+            { type: 'text', text: label, size: 'xs', color: MUTED, flex: 4, wrap: true },
+            { type: 'text', text: value, size: 'xs', color: INK, align: 'end', flex: 6, wrap: true, ...(strong ? { weight: 'bold' } : {}) },
+        ],
     });
-
-    const receiptTitle = `✅ ${tBilingual('receipt_title', lang, isBilingual, secLang)}`;
-    const roomLabel = tBilingual('room', lang, isBilingual, secLang);
-    const monthLabel = tBilingual('month', lang, isBilingual, secLang);
-    const elecLabel = `⚡ ${tBilingual('electricity', lang, isBilingual, secLang)} (${bill.elec_units ?? 0} ${t('unit_label', lang)})`;
-    const waterLabel = `💧 ${tBilingual('water', lang, isBilingual, secLang)} (${bill.water_units ?? 0} ${t('unit_label', lang)})`;
-    const rentLabel = `🏠 ${tBilingual('room_rent', lang, isBilingual, secLang)}`;
-    const commonLabel = `🏢 ${tBilingual('common_fee', lang, isBilingual, secLang)}`;
-    const paidAmountLabel = isBilingual ? 'ยอดที่ชำระ / Paid' : (lang === 'en' ? 'Paid Amount' : (lang === 'zh' ? '已付金额' : 'ยอดที่ชำระ'));
-    const paidAtLabel = isBilingual ? 'ชำระเมื่อ / Paid Date' : (lang === 'en' ? 'Paid Date' : (lang === 'zh' ? '支付时间' : 'ชำระเมื่อ'));
-    const thankLabel = isBilingual ? 'ขอบคุณที่ชำระค่ะ / Thank you!' : (lang === 'en' ? 'Thank you for your payment! 🙏' : (lang === 'zh' ? '感谢您的付款！🙏' : (lang === 'my' ? 'ငွေပေးချေမှုအတွက် ကျေးဇူးတင်ပါသည် 🙏' : 'ขอบคุณที่ชำระค่ะ 🙏')));
 
     return {
         type: 'flex',
-        altText: `${receiptTitle} ห้อง ${bill.room_number} เดือน ${monthFormatted} ขอบคุณค่ะ`,
+        altText: `${L('receipt_title')} ${L('room')} ${bill.room_number} · ${monthFormatted} · ${baht(received, true)}`,
         contents: {
             type: 'bubble',
-            size: 'kilo',
-            header: {
-                type: 'box', layout: 'vertical', paddingAll: '16px',
-                backgroundColor: '#059669',
-                contents: [
-                    { type: 'text', text: receiptTitle, color: '#ffffff', size: 'sm', weight: 'bold' },
-                    { type: 'text', text: dormName || '-', color: '#ffffffcc', size: 'xs' },
-                ],
-            },
+            size: 'mega',
             body: {
-                type: 'box', layout: 'vertical', spacing: 'sm', paddingAll: '16px',
+                type: 'box', layout: 'vertical', paddingAll: '20px',
                 contents: [
-                    { type: 'box', layout: 'horizontal', contents: [
-                        { type: 'text', text: roomLabel, color: '#888888', size: 'sm', flex: 2 },
-                        { type: 'text', text: String(bill.room_number ?? '-'), size: 'sm', weight: 'bold', flex: 3, align: 'end' },
-                    ] },
-                    { type: 'box', layout: 'horizontal', contents: [
-                        { type: 'text', text: monthLabel, color: '#888888', size: 'sm', flex: 2 },
-                        { type: 'text', text: monthFormatted, size: 'sm', flex: 3, align: 'end' },
-                    ] },
-                    { type: 'separator', margin: 'md' },
-                    ...(bill.rent_only ? [] : [
-                        row(elecLabel, `฿${Number(bill.elec_bill ?? 0).toLocaleString()}`, { margin: 'md' }),
-                        row(waterLabel, `฿${Number(bill.water_bill ?? 0).toLocaleString()}`),
-                    ]),
-                    row(rentLabel, `฿${Number(bill.room_rent ?? 0).toLocaleString()}`),
-                    ...(bill.common_fee ? [row(commonLabel, `฿${Number(bill.common_fee).toLocaleString()}`)] : []),
-                    ...(bill.adjustments ?? []).filter(a => Number(a.amount)).map(a => row(`➕ ${a.label}`, `${a.amount < 0 ? '-' : ''}฿${Math.abs(Number(a.amount)).toLocaleString()}`)),
-                    { type: 'separator', margin: 'md' },
-                    { type: 'box', layout: 'horizontal', margin: 'md', contents: [
-                        { type: 'text', text: paidAmountLabel, size: 'md', weight: 'bold', flex: 2 },
-                        { type: 'text', text: `฿${Number(bill.total_bill ?? 0).toLocaleString()}`, size: 'md', weight: 'bold', color: '#059669', align: 'end', flex: 3 },
-                    ] },
-                    { type: 'box', layout: 'horizontal', margin: 'sm', contents: [
-                        { type: 'text', text: paidAtLabel, color: '#888888', size: 'xs', flex: 2 },
-                        { type: 'text', text: paidDate, color: '#059669', size: 'xs', align: 'end', flex: 3 },
-                    ] },
-                    { type: 'text', text: thankLabel, size: 'xs', color: '#888888', align: 'center', margin: 'md' },
+                    // dorm + paid pill
+                    {
+                        type: 'box', layout: 'horizontal', alignItems: 'center',
+                        contents: [
+                            { type: 'text', text: dormName || '-', size: 'xs', color: MUTED, flex: 1, wrap: true },
+                            {
+                                type: 'box', layout: 'vertical', flex: 0, cornerRadius: '20px', backgroundColor: PAID_WASH,
+                                paddingStart: '10px', paddingEnd: '10px', paddingTop: '3px', paddingBottom: '3px',
+                                contents: [{ type: 'text', text: plain(t('flex_status_paid', lang)), size: 'xxs', color: PAID, weight: 'bold' }],
+                            },
+                        ],
+                    },
+                    // the check mark and what this is
+                    {
+                        type: 'box', layout: 'horizontal', alignItems: 'center', spacing: 'md', margin: 'lg',
+                        contents: [
+                            {
+                                type: 'box', layout: 'vertical', flex: 0, width: '40px', height: '40px', cornerRadius: '20px',
+                                backgroundColor: PAID, justifyContent: 'center', alignItems: 'center',
+                                contents: [{ type: 'text', text: '✓', color: '#FFFFFF', size: 'lg', weight: 'bold', align: 'center' }],
+                            },
+                            {
+                                type: 'box', layout: 'vertical', flex: 1,
+                                contents: [
+                                    { type: 'text', text: R.done, size: 'md', weight: 'bold', color: INK, wrap: true },
+                                    { type: 'text', text: `${L('receipt_title')} · ${L('room')} ${bill.room_number}`, size: 'xs', color: MUTED, wrap: true },
+                                ],
+                            },
+                        ],
+                    },
+                    // the amount
+                    { type: 'text', text: baht(received, true), size: '3xl', weight: 'bold', color: PAID, margin: 'xl' },
+                    ...(fx ? [{ type: 'text', text: `${R.received_in} ${foreignAmount(fx.code, fx.amount)}`, size: 'sm', color: INK, margin: 'xs', wrap: true }] : []),
+                    { type: 'text', text: monthFormatted, size: 'xs', color: MUTED, margin: 'xs', wrap: true },
+
+                    // receipt details
+                    {
+                        type: 'box', layout: 'vertical', spacing: 'sm', margin: 'xl', paddingAll: '14px', cornerRadius: '12px', backgroundColor: '#F4F7FB',
+                        contents: [
+                            info(R.no, receiptNo, true),
+                            info(R.paid_on, paidDate),
+                            info(R.method, R.methods[method] ?? R.methods.other),
+                            ...(fx ? [info(R.rate, `1 ${fx.code} = ${Number(fx.rate.toPrecision(6))} THB`)] : []),
+                        ],
+                    },
+
+                    { type: 'box', layout: 'vertical', spacing: 'md', margin: 'xl', contents: items },
+                    { type: 'separator', margin: 'lg', color: LINE_C },
+                    {
+                        type: 'box', layout: 'horizontal', margin: 'lg',
+                        contents: [
+                            { type: 'text', text: L('total_amount'), size: 'sm', weight: 'bold', color: INK, flex: 5, wrap: true },
+                            { type: 'text', text: baht(Number(bill.total_bill) || 0, true), size: 'sm', weight: 'bold', color: INK, align: 'end', flex: 3 },
+                        ],
+                    },
+                    { type: 'text', text: R.thanks, size: 'xxs', color: MUTED, align: 'center', wrap: true, margin: 'xl' },
                 ],
             },
+            ...(opts.receiptUrl ? {
+                footer: {
+                    type: 'box', layout: 'vertical', paddingAll: '16px', paddingTop: '0px',
+                    contents: [{
+                        type: 'button', style: 'primary', color: PAID, height: 'sm',
+                        action: { type: 'uri', label: R.save.slice(0, 40), uri: opts.receiptUrl },
+                    }],
+                },
+            } : {}),
         },
     };
 }

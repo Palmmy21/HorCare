@@ -4,6 +4,7 @@ import { linePush, buildReceiptFlex, roomLineToken } from './_line.js';
 import type { MonthlyBill } from '../src/types/index.js';
 import { authorize } from './_rbac.js';
 import { paidConfirmationText } from '../src/shared/tenantBot.js';
+import { portalUrlFor } from './_portal-link.js';
 
 
 // ส่งใบเสร็จรับเงินให้ลูกหอทาง LINE เมื่อเจ้าของกด "ยืนยันจ่าย" ในหน้า Payments.
@@ -73,7 +74,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const secLang = cfgSnap.data()?.bill_customization?.secondary_language || 'en';
         // said in words first — "the admin checked it, the bill of <month> is paid" — then the receipt card
         const confirmed = paidConfirmationText(String(bill.room_number ?? ''), String(bill.month ?? ''), (cfgSnap.data()?.building_type as string | undefined) === 'market');
-        await linePush(lineUserId, [{ type: 'text', text: confirmed }, buildReceiptFlex(bill as MonthlyBill, dormName, paidAt, { lang: roomLang, bilingual, secLang })], await roomLineToken(roomSnap.data()));
+        // "บันทึกใบเสร็จรับเงิน" opens this bill's A4 receipt in the tenant's portal (save as a picture or PDF)
+        const receiptUrl = await portalUrlFor(uid, building_id, String(bill.room_id))
+            .then(u => `${u}&receipt=${encodeURIComponent(bill_id)}`)
+            .catch(() => undefined);
+        await linePush(lineUserId, [{ type: 'text', text: confirmed }, buildReceiptFlex(bill as MonthlyBill, dormName, paidAt, { lang: roomLang, bilingual, secLang, receiptUrl })], await roomLineToken(roomSnap.data()));
         res.status(200).json({ data: { notified: true } });
 
     } catch (errorRaw) {

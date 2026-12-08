@@ -8,6 +8,8 @@ import {
 import toast from 'react-hot-toast';
 import type { MonthlyBill, Room, DormConfig, PaymentStatus, Fine, PaymentMethod } from '../../types';
 import PaymentMethodModal from './PaymentMethodModal';
+import { BillReceiptViewer } from '../Documents/BillReceiptViewer';
+import { fxNote } from '../../shared/currency';
 import BankAccountsModal from './BankAccountsModal';
 import ReconciliationModal from './ReconciliationModal';
 import { useBankTransactions } from '../../hooks/useBankTransactions';
@@ -128,6 +130,7 @@ export default function PaymentsPage({
     const [filter, setFilter] = useState<FilterKey>(initialFilter ?? 'all');
     const [methodFilter, setMethodFilter] = useState<'all' | PaymentMethod>('all');
     const [payModal, setPayModal] = useState<PayableItem[] | null>(null);
+    const [receiptBill, setReceiptBill] = useState<MonthlyBill | null>(null);
     const [search, setSearch] = useState('');
     const [processingId, setProcessingId] = useState<string | null>(null);
     const [undoConfirmId, setUndoConfirmId] = useState<string | null>(null);
@@ -976,6 +979,9 @@ export default function PaymentsPage({
                                             {s === 'paid' && b.paid_amount != null && b.paid_amount !== b.total_amount && (
                                                 <div className="pay-amount-sub">รับจริง {formatCurrency(b.paid_amount)}</div>
                                             )}
+                                            {s === 'paid' && b.originalBill && fxNote(b.originalBill) && (
+                                                <div className="pay-amount-sub" title={fxNote(b.originalBill)}>รับเป็น {b.originalBill.paid_currency} {b.originalBill.paid_foreign_amount?.toLocaleString('en-US')}</div>
+                                            )}
                                         </td>
 
                                         {/* Actions */}
@@ -989,6 +995,18 @@ export default function PaymentsPage({
                                                         style={{ height: 32, padding: '0 10px', fontSize: '0.8125rem' }}
                                                     >
                                                         <ImageIcon size={14} /> {s === 'pending' ? 'ตรวจสลิป' : 'ดูสลิป'}
+                                                    </button>
+                                                )}
+
+                                                {s === 'paid' && b.type === 'bill' && b.originalBill && (
+                                                    <button
+                                                        type="button"
+                                                        className="btn btn-outline btn-sm"
+                                                        onClick={() => setReceiptBill(b.originalBill!)}
+                                                        title="ดู / บันทึกใบเสร็จรับเงิน (PDF หรือรูปภาพ)"
+                                                        style={{ height: 32, padding: '0 10px', fontSize: '0.8125rem' }}
+                                                    >
+                                                        <Receipt size={14} /> ใบเสร็จ
                                                     </button>
                                                 )}
 
@@ -1050,8 +1068,19 @@ export default function PaymentsPage({
             </section>
 
             {/* ── Record Payment Modal ── */}
+            {receiptBill && (
+                <BillReceiptViewer
+                    bill={bills.find(x => x.id === receiptBill.id) ?? receiptBill}
+                    config={config}
+                    room={rooms.find(r => r.id === receiptBill.room_id)}
+                    unitName={unitLabel}
+                    onClose={() => setReceiptBill(null)}
+                />
+            )}
+
             {payModal && (
                 <PaymentMethodModal
+                    acceptedCurrencies={config.currency_settings?.accepted}
                     labels={payModal.map(i => `${unitLabel} ${i.room_number} · ${i.title}`)}
                     amount={payModal.length === 1 ? payModal[0].total_amount : undefined}
                     defaultMethod={payModal.length === 1 && (payModal[0].slip_image || payModal[0].slip_path) ? 'bank_transfer' : 'cash'}

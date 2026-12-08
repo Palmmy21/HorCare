@@ -74,6 +74,8 @@ export interface PaymentRec {
   status: 'active' | 'void';
   allocations: { target_kind: 'bill' | 'fine' | 'charge'; target_id: string; amount_satang: number }[];
   revision: string;
+  /** Paid in another currency: "USD 100.00 @ 35.2 = ฿3,520.00" (src/shared/currency.ts fxNote). The books stay in baht. */
+  fx_note?: string;
 }
 
 export const channelOf = (method: PaymentRec['method'], bankAccountId?: string | null): ChannelKey =>
@@ -375,7 +377,7 @@ export function buildVouchers(input: PostingInput): PostingResult {
     const code = [...codes][0];
     const ref = receiptRef(p.id);
     const lines = merge([
-      { account: channel!.account, dr_satang: p.gross_satang, cr_satang: 0, description: `REF : ${ref}`, ref_no: ref, ref_date: date, customer_code: profile.options.customer_code_all_lines && code ? code : null, option_code: channel!.option_code, party_id: null },
+      { account: channel!.account, dr_satang: p.gross_satang, cr_satang: 0, description: p.fx_note ? `REF : ${ref} · ${p.fx_note}` : `REF : ${ref}`, ref_no: ref, ref_date: date, customer_code: profile.options.customer_code_all_lines && code ? code : null, option_code: channel!.option_code, party_id: null },
       ...p.allocations.map((a, i) => {
         const d = targets[i];
         return { account: profile.codes.ar_account, dr_satang: 0, cr_satang: a.amount_satang, description: `REF : ${docRef(d)}`, ref_no: docRef(d), ref_date: invoiceDate(d, profile.options.invoice_date_basis), customer_code: code || null, option_code: null, party_id: d.room_id };

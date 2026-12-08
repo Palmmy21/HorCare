@@ -33,7 +33,15 @@ import { errorInfo } from '../../shared/errorInfo';
 import { DocumentViewer } from '../Documents/DocumentViewer';
 import { InvoiceDocument } from '../Documents/InvoiceDocument';
 import type { DocIssuer } from '../Documents/docFormat';
-import { invoiceNumber } from '../../shared/invoice';
+import { invoiceNumber, receiptNumber } from '../../shared/invoice';
+import { invoiceText } from '../Documents/invoiceText';
+import { formatCode } from '../../shared/currency';
+
+/** A link from the LINE receipt (?receipt=<billId>) opens that bill's receipt straight away. */
+const RECEIPT_LINK = new URLSearchParams(window.location.search).get('receipt');
+const SAVE_RECEIPT: Partial<Record<BillLanguage, string>> = {
+  th: 'บันทึกใบเสร็จรับเงิน', en: 'Save receipt', zh: '保存收据', my: 'ငွေလက်ခံဖြတ်ပိုင်း သိမ်းရန်', lo: 'ບັນທຶກໃບຮັບເງິນ', vi: 'Lưu biên lai',
+};
 
 // ── Image compression (canvas) ────────────────────────────────────────────────
 async function compressImageToBase64(file: File, maxPx = 900, quality = 0.72): Promise<string> {
@@ -408,6 +416,7 @@ function BillCard({ bill, defaultOpen, payTo, onChanged, lang, invoice }: {
   const t = PORTAL_TRANSLATIONS[lang] ?? PORTAL_TRANSLATIONS.th;
   const [open, setOpen] = useState(defaultOpen);
   const [showInvoice, setShowInvoice] = useState(false);
+  const [showReceipt, setShowReceipt] = useState(() => RECEIPT_LINK === bill.id && bill.payment_status === 'paid');
   const isUnpaid = !bill.payment_status || bill.payment_status === 'unpaid';
   const isPaid = bill.payment_status === 'paid';
 
@@ -454,6 +463,16 @@ function BillCard({ bill, defaultOpen, payTo, onChanged, lang, invoice }: {
           allowImage
         >
           <InvoiceDocument bill={bill} issuer={invoice.issuer} tenantName={invoice.tenantName} unitWord={invoice.unitWord} placeName={invoice.placeName} due={invoice.due} room={invoice.room} payTo={payTo} lang={lang} secondLang={invoice.secondLang} template={invoice.due?.invoice_template} />
+        </DocumentViewer>
+      )}
+      {showReceipt && isPaid && (
+        <DocumentViewer
+          title={`${invoiceText(lang).receipt_title} ${formatPortalMonth(bill.month, lang)}`}
+          filename={receiptNumber(bill)}
+          onClose={() => setShowReceipt(false)}
+          allowImage
+        >
+          <InvoiceDocument variant="receipt" bill={bill} issuer={invoice.issuer} tenantName={invoice.tenantName} unitWord={invoice.unitWord} placeName={invoice.placeName} due={invoice.due} room={invoice.room} lang={lang} secondLang={invoice.secondLang} template={invoice.due?.invoice_template} />
         </DocumentViewer>
       )}
 
@@ -557,8 +576,23 @@ function BillCard({ bill, defaultOpen, payTo, onChanged, lang, invoice }: {
               <span style={{ fontSize: '0.8125rem', color: '#15803D', fontWeight: 600 }}>
                 {t.fine_paid_on} {formatPortalDate(bill.paid_at, lang)}
                 {bill.paid_method === 'auto' ? ` ${t.auto_verified}` : ''}
+                {bill.paid_currency && bill.paid_currency !== 'THB' && bill.paid_foreign_amount ? ` · ${formatCode(bill.paid_foreign_amount, bill.paid_currency)}` : ''}
               </span>
             </div>
+          )}
+          {isPaid && (
+            <button
+              type="button"
+              onClick={() => setShowReceipt(true)}
+              style={{
+                width: '100%', marginTop: '0.625rem', padding: '0.7rem 1rem', borderRadius: '12px',
+                border: 'none', background: '#15803D', color: '#FFFFFF',
+                fontWeight: 700, fontSize: '0.875rem', cursor: 'pointer',
+                display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.45rem',
+              }}
+            >
+              <Receipt size={16} /> {SAVE_RECEIPT[lang] ?? SAVE_RECEIPT.en}
+            </button>
           )}
         </div>
       )}
@@ -1244,7 +1278,7 @@ export default function TenantPortalPage() {
                   <FineCard key={f.id} fine={f} payTo={payTo} onChanged={refresh} lang={lang} />
                 ))}
                 {prevBills.map(b => (
-                  <BillCard key={b.id} bill={b} defaultOpen={false} payTo={payTo} onChanged={refresh} lang={lang} invoice={invoiceCtx} />
+                  <BillCard key={b.id} bill={b} defaultOpen={RECEIPT_LINK === b.id} payTo={payTo} onChanged={refresh} lang={lang} invoice={invoiceCtx} />
                 ))}
               </div>
             </section>

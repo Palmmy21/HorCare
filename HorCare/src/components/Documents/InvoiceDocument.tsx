@@ -8,7 +8,8 @@ import { paymentQrPayload } from '../../shared/thaiQr';
 import { bahtText } from '../../shared/voucher';
 import { resolveDueDate, type DueRoom, type DueSettings } from '../../shared/billDue';
 import { billFooterNote } from '../../utils/i18n/billTranslations';
-import { invoiceLines, invoiceNumber, type InvoiceLine } from '../../shared/invoice';
+import { invoiceLines, invoiceNumber, receiptNumber, type InvoiceLine } from '../../shared/invoice';
+import { currencyInfo, formatCode, formatRate } from '../../shared/currency';
 import { thaiLongDate, type DocIssuer } from './docFormat';
 import { fill, invoiceText, type InvoiceText } from './invoiceText';
 import { useOwnerSignatureCtx } from '../ESignature/OwnerSignatureContext';
@@ -35,8 +36,11 @@ const monthName = (month: string, t: InvoiceText) =>
  * Worded in the tenant's language; with `secondLang` (the property's bilingual mode) every label carries both.
  * The property's template and the bill's own header (shared/invoiceTemplate.ts) may replace the header, the footer,
  * the colour and hide parts of the page.
+ *
+ * `variant="receipt"` turns the same page into the ใบเสร็จรับเงิน of a paid bill: receipt number and date, the
+ * invoice it settles, how and in which currency it was paid (with the rate), and the receiver's signature.
  */
-export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName, due, room, payTo, lang = 'th', secondLang, template }: {
+export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName, due, room, payTo, lang = 'th', secondLang, template, variant = 'invoice' }: {
   bill: MonthlyBill;
   issuer: DocIssuer;
   tenantName?: string;
@@ -52,6 +56,7 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
   secondLang?: BillLanguage | null;
   /** the property's invoice template (BillCustomization.invoice_template) */
   template?: InvoiceTemplate | null;
+  variant?: 'invoice' | 'receipt';
 }) {
   const saved = useOwnerSignatureCtx();
   const signImg = issuer.signature || saved?.image;
@@ -73,7 +78,13 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
   if (!paid && payTo && total > 0) { try { qr = paymentQrPayload(payTo, total); } catch { qr = null; } }
   const bank = payTo ? bankByCode(payTo.bank_code) : undefined;
   const thaiWords = show.show_amount_words && (lang === 'th' || secondLang === 'th');
-  const no = invoiceNumber(bill);
+  const receipt = variant === 'receipt';
+  const no = receipt ? receiptNumber(bill) : invoiceNumber(bill);
+  const received = Number(bill.paid_amount ?? total) || 0;
+  const paidOn = bill.paid_at || bill.updated_at || issued;
+  const methodLabel = ({ cash: t.method_cash, bank_transfer: t.method_transfer, qr_gateway: t.method_qr, other: t.method_other } as Record<string, string>)[bill.payment_method ?? (bill.paid_method === 'auto' || bill.slip_image ? 'bank_transfer' : 'other')];
+  const foreign = bill.paid_currency && bill.paid_currency !== 'THB' && bill.paid_foreign_amount && bill.fx_rate
+    ? { code: currencyInfo(bill.paid_currency).code, amount: bill.paid_foreign_amount, rate: bill.fx_rate } : null;
   const dueNote = billFooterNote(bill, due, room, lang, !!t2, secondLang ?? undefined);
 
   const lineLabel = (l: InvoiceLine) => (l.kind === 'fee' || l.kind === 'adjustment' ? l.label : L(l.kind));
@@ -94,24 +105,35 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
           </div>
         </div>
         <div className="doc-head-side">
-          <div className="doc-kind" style={{ color: accent }}>{layout.title || t.title}</div>
-          <div className="doc-kind-en">{layout.subtitle || (t2 ? t2.title : lang === 'th' ? 'Invoice' : 'ใบแจ้งหนี้')}</div>
+          {receipt ? <>
+            <div className="doc-kind" style={{ color: accent }}>{t.receipt_title}</div>
+            <div className="doc-kind-en">{t2 ? t2.receipt_title : lang === 'th' ? 'Receipt' : 'ใบเสร็จรับเงิน'}</div>
+          </> : <>
+            <div className="doc-kind" style={{ color: accent }}>{layout.title || t.title}</div>
+            <div className="doc-kind-en">{layout.subtitle || (t2 ? t2.title : lang === 'th' ? 'Invoice' : 'ใบแจ้งหนี้')}</div>
+          </>}
         </div>
       </header>
       {layout.header_note && <div className="doc-head-note doc-block">{layout.header_note}</div>}
 
       <div className="doc-meta doc-block">
         <div className="doc-box">
-          <div className="doc-box-label">{L('billed_to')}</div>
+          <div className="doc-box-label">{L(receipt ? 'received_from' : 'billed_to')}</div>
           <div style={{ fontWeight: 700, fontSize: 16, color: '#111827' }}>{tenantName || fill(t.tenant_of, { unit, no: bill.room_number })}</div>
           <div>{unit} <b>{bill.room_number}</b>{placeName?.trim() && placeName.trim() !== issuer.name?.trim() ? ` · ${placeName.trim()}` : ''}</div>
           <div style={{ color: '#4B5563' }}>{fill(t.service_month, { month: monthName(bill.month, t) })}</div>
         </div>
         <div className="doc-box">
           <dl className="doc-kv" style={{ margin: 0 }}>
-            <dt>{L('invoice_no')}</dt><dd className="doc-num">{no}</dd>
-            <dt>{L('issued')}</dt><dd>{longDate(issued, t)}</dd>
-            <dt>{L('due')}</dt><dd>{longDate(resolveDueDate(bill, due, room), t)}</dd>
+            {receipt ? <>
+              <dt>{L('receipt_no')}</dt><dd className="doc-num">{no}</dd>
+              <dt>{L('received_on')}</dt><dd>{longDate(paidOn, t)}</dd>
+              <dt>{L('for_invoice')}</dt><dd className="doc-num">{invoiceNumber(bill)}</dd>
+            </> : <>
+              <dt>{L('invoice_no')}</dt><dd className="doc-num">{no}</dd>
+              <dt>{L('issued')}</dt><dd>{longDate(issued, t)}</dd>
+              <dt>{L('due')}</dt><dd>{longDate(resolveDueDate(bill, due, room), t)}</dd>
+            </>}
           </dl>
         </div>
       </div>
@@ -146,21 +168,37 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
         {thaiWords ? (
           <div className="doc-words">
             <div className="doc-box-label">{L('amount_words')}</div>
-            <b>({bahtText(Math.round(total * 100))})</b>
+            <b>({bahtText(Math.round((receipt ? received : total) * 100))})</b>
           </div>
         ) : <div />}
         <table className="doc-sum">
           <tbody>
             <tr><td>{fill(t.items_total, { n: lines.length })}</td><td className="r doc-num">{money(total)}</td></tr>
-            <tr className="grand" style={{ '--doc-accent': accent } as CSSProperties}><td>{L('grand_total')}</td><td className="r doc-num">฿{money(total)}</td></tr>
+            <tr className="grand" style={{ '--doc-accent': accent } as CSSProperties}><td>{L(receipt ? 'received_total' : 'grand_total')}</td><td className="r doc-num">฿{money(receipt ? received : total)}</td></tr>
+            {receipt && foreign && <tr><td colSpan={2} className="r" style={{ fontSize: 12.5, color: '#4B5563' }}>{fill(t.received_in, { amount: formatCode(foreign.amount, foreign.code) })}</td></tr>}
           </tbody>
         </table>
       </div>
 
       {bill.bill_note?.trim() && <div className="doc-note doc-block"><b>{L('note')}:</b> {bill.bill_note}</div>}
-      {!paid && dueNote && <div className="doc-note doc-block" style={{ whiteSpace: 'pre-line' }}>{dueNote}</div>}
+      {!paid && !receipt && dueNote && <div className="doc-note doc-block" style={{ whiteSpace: 'pre-line' }}>{dueNote}</div>}
 
-      {paid ? (
+      {receipt ? (
+        <div className="doc-pay doc-block">
+          <div>
+            <div className="doc-box-label">{L('payment')}</div>
+            <div>{L('method')}: <b>{methodLabel}</b>{bill.bank_account ? ` · ${bill.bank_account}` : ''}</div>
+            <div>{fill(t.paid_on, { date: longDate(paidOn, t) })}</div>
+            {bill.received_by && <div>{L('receiver_role')}: {bill.received_by}</div>}
+            {foreign && <>
+              <div>{fill(t.received_in, { amount: formatCode(foreign.amount, foreign.code) })}</div>
+              <div style={{ fontSize: 12.5, color: '#4B5563' }}>{fill(t.fx_rate, { code: foreign.code, rate: formatRate(foreign.rate) })}</div>
+            </>}
+            {(bill.transaction_ref || bill.slip_ref) && <div style={{ fontSize: 12, color: '#6B7280' }}>{t.ref} {bill.transaction_ref || bill.slip_ref}</div>}
+          </div>
+          <span className="doc-stamp">{t.stamp}<span className="doc-stamp-sub">{lang === 'en' ? 'ชำระแล้ว' : 'PAID'}</span></span>
+        </div>
+      ) : paid ? (
         <div className="doc-pay doc-block">
           <div>
             <div className="doc-box-label">{L('payment')}</div>
@@ -192,12 +230,12 @@ export function InvoiceDocument({ bill, issuer, tenantName, unitWord, placeName,
           <div className="doc-sign-img">{signImg && <img src={signImg} alt="ลายมือชื่อผู้ออกเอกสาร" />}</div>
           <div className="doc-sign-line" />
           <div className="doc-sign-name">( {signName || layout.issuer.name || 'HorCare'} )</div>
-          <div className="doc-sign-role">{layout.signer_role || L('issuer_role')}</div>
+          <div className="doc-sign-role">{receipt ? L('receiver_role') : layout.signer_role || L('issuer_role')}</div>
         </div>
       </div>}
 
       <footer className="doc-foot doc-foot--compact doc-block">
-        <span style={{ whiteSpace: 'pre-line' }}>{layout.footer || t.footer}</span>
+        <span style={{ whiteSpace: 'pre-line' }}>{receipt ? t.receipt_footer : layout.footer || t.footer}</span>
         <span className="doc-code">{no}</span>
       </footer>
     </>

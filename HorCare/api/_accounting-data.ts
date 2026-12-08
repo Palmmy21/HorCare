@@ -2,6 +2,7 @@
  * Turns bills, fines and payments (Firestore) into the inputs of the posting rules (src/shared/accounting.ts).
  * Kept apart from api/_accounting.ts so the ledger can use it without loading the XLSX library.
  */
+import { fxNote } from '../src/shared/currency.js';
 import { db } from './_firebase.js';
 import { supabase, SupabaseNotConfigured } from './_supabase.js';
 import { channelOf, toSatang, type PaymentRec, type ReceivableDoc } from '../src/shared/accounting.js';
@@ -56,6 +57,7 @@ export function legacyPayment(kind: 'bill' | 'fine', item: PaidItem): PaymentRec
         verification: method === 'cash' ? 'n/a' : (item.verification_status ?? 'unverified'), status: 'active',
         allocations: [{ target_kind: kind, target_id: item.id, amount_satang: gross }],
         revision: `${gross}|${paidAt}|${channel}`,
+        ...(fxNote(item) ? { fx_note: fxNote(item) } : {}),
     };
 }
 

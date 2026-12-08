@@ -137,6 +137,8 @@ export interface DormConfig {
   late_fee?: LateFeeConfig;
   /** คิดค่าเช่าตามจำนวนวันที่อยู่จริง เมื่อย้ายเข้า/ย้ายออกกลางเดือน (src/shared/prorate.ts) */
   prorate_rent?: boolean;
+  /** สกุลเงินต่างประเทศที่รับ (เรียกเก็บและรับเงิน → สกุลเงินและอัตราแลกเปลี่ยน; src/shared/currency.ts) */
+  currency_settings?: { accepted?: string[] };
   /** หน้าประกาศห้องว่างสาธารณะ — written by /api/listing (publish) only */
   listing?: ListingConfig;
 }
@@ -303,6 +305,13 @@ export interface MonthlyBill {
   verification_status?: PaymentVerification; // transfers: has the money been seen in the account?
   bank_transaction_id?: string;    // the bank transaction this payment was reconciled with
   payment_note?: string;
+  /** Paid in another currency (src/shared/currency.ts): the code, the amount received in it, baht per unit, where the
+   *  rate came from and when. paid_amount is still the baht value, so the books stay in THB. */
+  paid_currency?: string;
+  paid_foreign_amount?: number;
+  fx_rate?: number;
+  fx_source?: string;
+  fx_rate_at?: string;
 
   // ── Auto reminders (written by /api/remind-bills cron) ──
   last_reminded_at?: string;   // ISO timestamp of the latest LINE reminder
@@ -610,6 +619,13 @@ export interface Fine {
   verification_status?: PaymentVerification;
   bank_transaction_id?: string;
   payment_note?: string;
+  /** Paid in another currency (src/shared/currency.ts): the code, the amount received in it, baht per unit, where the
+   *  rate came from and when. paid_amount is still the baht value, so the books stay in THB. */
+  paid_currency?: string;
+  paid_foreign_amount?: number;
+  fx_rate?: number;
+  fx_source?: string;
+  fx_rate_at?: string;
   slip_receiver_name?: string;
   slip_receiver_account?: string;
   slip_datetime?: string;

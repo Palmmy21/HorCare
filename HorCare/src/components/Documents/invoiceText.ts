@@ -43,6 +43,22 @@ export interface InvoiceText {
     footer: string;
     tenant_of: string;       // {unit} {no}
     locale: string;
+    // ── the receipt (ใบเสร็จรับเงิน) ──
+    receipt_title: string;
+    receipt_no: string;
+    received_from: string;
+    received_on: string;
+    for_invoice: string;
+    received_total: string;
+    method: string;
+    method_cash: string;
+    method_transfer: string;
+    method_qr: string;
+    method_other: string;
+    received_in: string;     // {amount}
+    fx_rate: string;         // {code} {rate}
+    receiver_role: string;
+    receipt_footer: string;
 }
 
 const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'amount' | 'elec' | 'water' | 'water_flat' | 'water_excess' | 'due' | 'issued' | 'unit' | 'unit_label' | 'scan_hint'>> = {
@@ -54,6 +70,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: 'ชำระแล้ว', channel: 'ช่องทางชำระเงิน', account_no: 'เลขที่บัญชี', account_name: 'ชื่อบัญชี', promptpay: 'พร้อมเพย์',
         issuer_role: 'ผู้ออกเอกสาร', footer: 'เอกสารนี้ออกโดยระบบ HorCare · หากชำระแล้วโปรดเก็บหลักฐานการโอนไว้',
         tenant_of: 'ผู้เช่า{unit} {no}', locale: 'th-TH',
+        receipt_title: 'ใบเสร็จรับเงิน', receipt_no: 'เลขที่ใบเสร็จ', received_from: 'ได้รับเงินจาก', received_on: 'วันที่รับเงิน', for_invoice: 'อ้างอิงใบแจ้งหนี้', received_total: 'ยอดรับชำระ', method: 'ชำระโดย', method_cash: 'เงินสด', method_transfer: 'โอนเงิน', method_qr: 'QR / Payment Gateway', method_other: 'อื่นๆ', received_in: 'รับเป็นเงิน {amount}', fx_rate: 'อัตราแลกเปลี่ยน 1 {code} = {rate} บาท', receiver_role: 'ผู้รับเงิน', receipt_footer: 'ใบเสร็จนี้ออกโดยระบบ HorCare · ขอบคุณที่ชำระตรงเวลา',
     },
     en: {
         billed_to: 'Bill to', service_month: 'Charges for {month}', invoice_no: 'Invoice no.', qty: 'Qty',
@@ -63,6 +80,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: 'PAID', channel: 'How to pay', account_no: 'Account no.', account_name: 'Account name', promptpay: 'PromptPay',
         issuer_role: 'Issued by', footer: 'Issued by HorCare · Please keep your transfer slip',
         tenant_of: 'Tenant of {unit} {no}', locale: 'en-GB',
+        receipt_title: 'Receipt', receipt_no: 'Receipt no.', received_from: 'Received from', received_on: 'Date received', for_invoice: 'For invoice', received_total: 'Amount received', method: 'Paid by', method_cash: 'Cash', method_transfer: 'Bank transfer', method_qr: 'QR / payment gateway', method_other: 'Other', received_in: 'Received as {amount}', fx_rate: 'Exchange rate 1 {code} = {rate} THB', receiver_role: 'Received by', receipt_footer: 'Issued by HorCare · Thank you for your payment',
     },
     my: {
         billed_to: 'ငွေတောင်းခံသူ', service_month: '{month} အတွက် ကျသင့်ငွေ', invoice_no: 'အမှတ်', qty: 'အရေအတွက်',
@@ -72,6 +90,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: 'ပေးချေပြီး', channel: 'ငွေပေးချေရန်', account_no: 'အကောင့်နံပါတ်', account_name: 'အကောင့်အမည်', promptpay: 'PromptPay',
         issuer_role: 'ထုတ်ပေးသူ', footer: 'HorCare မှ ထုတ်ပေးသည် · ငွေလွှဲပြေစာကို သိမ်းထားပါ',
         tenant_of: '{unit} {no} အငှားသူ', locale: 'my-MM',
+        receipt_title: 'ငွေလက်ခံဖြတ်ပိုင်း', receipt_no: 'ဖြတ်ပိုင်းအမှတ်', received_from: 'ငွေပေးသူ', received_on: 'ငွေလက်ခံသည့်ရက်', for_invoice: 'ငွေတောင်းခံလွှာ', received_total: 'လက်ခံရရှိငွေ', method: 'ပေးချေနည်း', method_cash: 'ငွေသား', method_transfer: 'ဘဏ်လွှဲ', method_qr: 'QR', method_other: 'အခြား', received_in: '{amount} ဖြင့် လက်ခံ', fx_rate: 'ငွေလဲနှုန်း 1 {code} = {rate} ဘတ်', receiver_role: 'ငွေလက်ခံသူ', receipt_footer: 'HorCare မှ ထုတ်ပေးသည် · ကျေးဇူးတင်ပါသည်',
     },
     zh: {
         billed_to: '付款人', service_month: '{month} 费用', invoice_no: '账单编号', qty: '数量',
@@ -81,6 +100,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: '已付款', channel: '付款方式', account_no: '账号', account_name: '户名', promptpay: 'PromptPay',
         issuer_role: '开单人', footer: '本单据由 HorCare 系统开具 · 请保留转账凭证',
         tenant_of: '{unit} {no} 租户', locale: 'zh-CN',
+        receipt_title: '收据', receipt_no: '收据编号', received_from: '付款人', received_on: '收款日期', for_invoice: '对应账单', received_total: '实收金额', method: '付款方式', method_cash: '现金', method_transfer: '银行转账', method_qr: '二维码 / 支付网关', method_other: '其他', received_in: '以 {amount} 支付', fx_rate: '汇率 1 {code} = {rate} 泰铢', receiver_role: '收款人', receipt_footer: '本收据由 HorCare 系统开具 · 感谢您的付款',
     },
     lo: {
         billed_to: 'ເກັບເງິນຈາກ', service_month: 'ຄ່າບໍລິການປະຈຳເດືອນ {month}', invoice_no: 'ເລກທີ', qty: 'ຈຳນວນ',
@@ -90,6 +110,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: 'ຊຳລະແລ້ວ', channel: 'ຊ່ອງທາງຊຳລະເງິນ', account_no: 'ເລກບັນຊີ', account_name: 'ຊື່ບັນຊີ', promptpay: 'PromptPay',
         issuer_role: 'ຜູ້ອອກເອກະສານ', footer: 'ເອກະສານນີ້ອອກໂດຍລະບົບ HorCare · ກະລຸນາເກັບຫຼັກຖານການໂອນໄວ້',
         tenant_of: 'ຜູ້ເຊົ່າ{unit} {no}', locale: 'lo-LA',
+        receipt_title: 'ໃບຮັບເງິນ', receipt_no: 'ເລກທີໃບຮັບເງິນ', received_from: 'ໄດ້ຮັບເງິນຈາກ', received_on: 'ວັນທີຮັບເງິນ', for_invoice: 'ອ້າງອີງໃບແຈ້ງໜີ້', received_total: 'ຍອດຮັບຊຳລະ', method: 'ຊຳລະໂດຍ', method_cash: 'ເງິນສົດ', method_transfer: 'ໂອນເງິນ', method_qr: 'QR', method_other: 'ອື່ນໆ', received_in: 'ຮັບເປັນເງິນ {amount}', fx_rate: 'ອັດຕາແລກປ່ຽນ 1 {code} = {rate} ບາດ', receiver_role: 'ຜູ້ຮັບເງິນ', receipt_footer: 'ອອກໂດຍລະບົບ HorCare · ຂອບໃຈທີ່ຊຳລະ',
     },
     vi: {
         billed_to: 'Người thanh toán', service_month: 'Phí tháng {month}', invoice_no: 'Số hóa đơn', qty: 'Số lượng',
@@ -99,6 +120,7 @@ const OWN: Record<BillLanguage, Omit<InvoiceText, 'title' | 'item' | 'rate' | 'a
         stamp: 'ĐÃ THANH TOÁN', channel: 'Cách thanh toán', account_no: 'Số tài khoản', account_name: 'Tên tài khoản', promptpay: 'PromptPay',
         issuer_role: 'Người lập', footer: 'Phát hành bởi HorCare · Vui lòng giữ biên lai chuyển khoản',
         tenant_of: 'Người thuê {unit} {no}', locale: 'vi-VN',
+        receipt_title: 'Biên lai', receipt_no: 'Số biên lai', received_from: 'Nhận từ', received_on: 'Ngày nhận', for_invoice: 'Theo hóa đơn', received_total: 'Số tiền đã nhận', method: 'Hình thức', method_cash: 'Tiền mặt', method_transfer: 'Chuyển khoản', method_qr: 'QR / cổng thanh toán', method_other: 'Khác', received_in: 'Nhận bằng {amount}', fx_rate: 'Tỷ giá 1 {code} = {rate} THB', receiver_role: 'Người nhận tiền', receipt_footer: 'Phát hành bởi HorCare · Cảm ơn bạn đã thanh toán',
     },
 };
 

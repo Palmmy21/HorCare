@@ -3,8 +3,9 @@ import {
   LayoutDashboard, Settings as SettingsIcon,
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
   ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
-  Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight,
+  Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight, Globe2,
 } from 'lucide-react';
+import { OPEN_VIEW_EVENT } from './utils/openView';
 import { useAuth } from './hooks/useAuth';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase/config';
@@ -55,6 +56,7 @@ import toast from 'react-hot-toast';
 // are downloaded only when the user first navigates to them
 const Summary         = lazy(() => import('./components/Summary/Summary'));
 const InvoiceTemplatePage = lazy(() => import('./components/Summary/InvoiceTemplatePage'));
+const CurrencyPage = lazy(() => import('./components/Payments/CurrencyPage'));
 const DocumentArchive = lazy(() => import('./components/DocumentArchive/DocumentArchive'));
 const ManualPage      = lazy(() => import('./components/Manual/ManualPage'));
 const PaymentsPage    = lazy(() => import('./components/Payments/PaymentsPage'));
@@ -118,9 +120,9 @@ function PageLoader({ fullScreen = false }: { fullScreen?: boolean }) {
 
 
 /** Screens that follow the chosen building (ตึก) of the property. */
-const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'invoices', 'archives', 'payments', 'parcels'];
+const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels'];
 
-const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
+const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
 type ViewMode = (typeof VIEW_MODES)[number];
 const isViewMode = (v: unknown): v is ViewMode => typeof v === 'string' && (VIEW_MODES as readonly string[]).includes(v);
 const OPS_TABS: OpsTab[] = ['maintenance', 'cleaning', 'team', 'vendors', 'stock', 'assets', 'expenses', 'fines', 'common_fees'];
@@ -643,6 +645,7 @@ function App() {
     { id: 'accounting'  as ViewMode, icon: BarChart3,       label: 'ภาพรวมการเงิน' },
     { id: 'summary'     as ViewMode, icon: ReceiptText,     label: 'ออกบิล & ส่งบิล' },
     { id: 'invoices'    as ViewMode, icon: SlidersHorizontal, label: 'รูปแบบใบแจ้งหนี้' },
+    { id: 'currency'    as ViewMode, icon: Globe2,          label: 'สกุลเงินต่างประเทศ' },
     { id: 'archives'    as ViewMode, icon: Archive,         label: 'คลังเอกสาร' },
     { id: 'parcels'     as ViewMode, icon: Package,         label: 'พัสดุ' },
     ...(terms.isMarket ? [{ id: 'market' as ViewMode, icon: Store, label: 'ตลาด & ตรวจยอด' }] : []),
@@ -663,7 +666,7 @@ function App() {
   }
 
   const ADVANCED_NAV_IDS: ViewMode[] = [
-    'parking', 'leasing', 'invoices', 'accounting', 'ledger', 'archives', 'parcels', 'announcements', 'security',
+    'parking', 'leasing', 'invoices', 'currency', 'accounting', 'ledger', 'archives', 'parcels', 'announcements', 'security',
   ];
 
   const hiddenViews = HIDDEN_VIEWS[collectionStyle];
@@ -711,6 +714,17 @@ function App() {
   // This account's alerts, live (the bell, the pop-ups). A housekeeper session has none: housekeepers hear on LINE.
   const inbox = useInbox(user && !maidSession ? user.uid : null);
 
+  // a link to another screen from inside a page (src/utils/openView.ts) goes through the same checks as the menu
+  const openViewRef = useRef<(v: ViewMode) => void>(() => undefined);
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      const v = (e as CustomEvent<string>).detail;
+      if (isViewMode(v)) openViewRef.current(v);
+    };
+    window.addEventListener(OPEN_VIEW_EVENT, onOpen);
+    return () => window.removeEventListener(OPEN_VIEW_EVENT, onOpen);
+  }, []);
+
   const handleNavClick = (view: ViewMode) => {
     // แจ้งซ่อม / งานแม่บ้าน are tabs of ระบบจัดการ (a housekeeper session keeps its own cleaning screen); the removed
     // ใบงาน opens แจ้งซ่อม
@@ -726,6 +740,8 @@ function App() {
     setCurrentView(view);
     setMobileMenuOpen(false);
   };
+  useEffect(() => { openViewRef.current = handleNavClick; });
+
 
   /** An alert was tapped: open the screen it is about (links look like /?view=operations&tab=team). */
   const openAlert = (url: string) => {
@@ -1675,6 +1691,16 @@ function App() {
             uid={orgUid}
             buildingId={activeBuildingId ?? undefined}
             canEdit={staffPermissions === null || staffPermissions.includes('property.update')}
+          />
+        )}
+
+        {currentView === 'currency' && (
+          <CurrencyPage
+            config={config}
+            bills={scopedBills}
+            onSaveConfig={saveConfig}
+            canEdit={staffPermissions === null || staffPermissions.includes('property.update')}
+            unitName={terms.unitName}
           />
         )}
 

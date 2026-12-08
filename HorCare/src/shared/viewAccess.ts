@@ -13,6 +13,8 @@ export const VIEW_PERMISSIONS: Record<string, Permission[] | null | 'owner'> = {
   summary: ['finance.read'],
   // the invoice template: anyone who sees the bills may look; saving it needs property.update (Firestore rules)
   invoices: ['finance.read', 'property.update'],
+  // rates and foreign-currency payments: whoever takes payments or reads the money; saving the list needs property.update
+  currency: ['payment.create', 'payment.update', 'finance.read'],
   tenants: ['tenant.read'],
   maintenance: ['work_order.read', 'work_order.create'],
   cleaning: ['work_order.read', 'work_order.create'],

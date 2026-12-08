@@ -1,5 +1,8 @@
 import { useState } from 'react';
-import { X, Banknote, Landmark, QrCode, MoreHorizontal, Check, Loader2 } from 'lucide-react';
+import { X, Banknote, Landmark, QrCode, MoreHorizontal, Check, Loader2, RefreshCw, Globe2, ArrowRight } from 'lucide-react';
+import { CURRENCIES, DEFAULT_ACCEPTED, currencyInfo, formatMoney, formatRate, fromThb, toThb } from '../../shared/currency';
+import { useFxRates } from '../../hooks/useFxRates';
+import { openView } from '../../utils/openView';
 import type { PaymentMethod, PaymentVerification } from '../../types';
 import { bankAccountLabel, maskAccountNumber, type BankAccount } from '../../shared/banks';
 import BankLogo from './BankLogo';
@@ -25,9 +28,17 @@ interface PaymentMethodModalProps {
     accounts?: BankAccount[];
     /** Preselect this account (e.g. the one the slip was matched to). */
     defaultAccountId?: string;
+    /** Currencies offered besides baht (the property's choice on the exchange-rates page). */
+    acceptedCurrencies?: string[];
     onConfirm: (fields: PaymentRecordFields) => Promise<void>;
     onClose: () => void;
 }
+
+const thDateTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    return Number.isNaN(d.getTime()) ? '' : d.toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+};
 
 function toLocalInput(d: Date): string {
     const pad = (n: number) => String(n).padStart(2, '0');
@@ -36,8 +47,28 @@ function toLocalInput(d: Date): string {
 
 export default function PaymentMethodModal({
     labels, amount, defaultMethod = 'cash', defaultReference = '', receiverName, accounts = [], defaultAccountId, onConfirm, onClose,
+    acceptedCurrencies,
 }: PaymentMethodModalProps) {
     const isBulk = amount === undefined;
+    // ── currency: baht, or the amount received in another currency at a rate (baht per unit) ──
+    const [currency, setCurrency] = useState('THB');
+    const [foreignAmount, setForeignAmount] = useState('');
+    const [rateText, setRateText] = useState('');
+    const [rateEdited, setRateEdited] = useState(false);
+    const foreign = currency !== 'THB';
+    const fx = useFxRates(!isBulk);
+    const liveRate = foreign ? fx.snap?.rates[currency] : undefined;
+    const rateNum = Number(rateEdited ? rateText : liveRate ?? rateText);
+    const rateOk = !foreign || (Number.isFinite(rateNum) && rateNum > 0);
+    const foreignNum = Number(foreignAmount.replace(/,/g, ''));
+    const offered = Array.from(new Set(['THB', ...(acceptedCurrencies?.length ? acceptedCurrencies : DEFAULT_ACCEPTED)])).filter(c => CURRENCIES.some(x => x.code === c));
+    const pickCurrency = (code: string) => {
+        setCurrency(code);
+        setRateEdited(false);
+        setRateText('');
+        const r = fx.snap?.rates[code];
+        setForeignAmount(code !== 'THB' && r && amount ? String(fromThb(amount, code, r)) : '');
+    };
     const [method, setMethod] = useState<PaymentMethod>(defaultMethod);
     const [paidAmount, setPaidAmount] = useState(amount !== undefined ? String(amount) : '');
     const [when, setWhen] = useState(toLocalInput(new Date()));
@@ -53,8 +84,14 @@ export default function PaymentMethodModal({
     const [note, setNote] = useState('');
     const [saving, setSaving] = useState(false);
 
-    const amountNum = Number(paidAmount);
-    const amountOk = isBulk || (paidAmount !== '' && Number.isFinite(amountNum) && amountNum > 0);
+    // in another currency the baht received is worked out from the amount and the rate
+    // a gap smaller than the currency's smallest coin (e.g. $132.80 at 35.2113 = ฿4,676.06 for a ฿4,676 bill) is the bill paid in full
+    const converted = foreign && rateOk && foreignNum > 0 ? toThb(foreignNum, rateNum) : 0;
+    const coin = rateNum * 10 ** -currencyInfo(currency).decimals;
+    const amountNum = foreign
+        ? (amount !== undefined && converted > 0 && Math.abs(converted - amount) <= coin / 2 + 0.005 ? amount : converted)
+        : Number(paidAmount);
+    const amountOk = isBulk || (foreign ? foreignNum > 0 && rateOk : paidAmount !== '' && Number.isFinite(amountNum) && amountNum > 0);
     const receiverOk = method !== 'cash' || receivedBy.trim().length > 0;
     const canSubmit = !saving && amountOk && receiverOk && when !== '';
 
@@ -74,6 +111,14 @@ export default function PaymentMethodModal({
                 transaction_ref: method === 'bank_transfer' || method === 'qr_gateway' ? reference.trim() : undefined,
                 verification_status: method === 'bank_transfer' ? verification : undefined,
                 payment_note: note.trim(),
+                // always written, so a baht payment after an undone foreign one is not read as foreign
+                paid_currency: isBulk ? undefined : currency,
+                ...(foreign && !isBulk ? {
+                    paid_foreign_amount: foreignNum,
+                    fx_rate: rateNum,
+                    fx_source: rateEdited || liveRate === undefined ? 'manual' : fx.snap?.source,
+                    fx_rate_at: rateEdited || liveRate === undefined ? iso : fx.snap?.updated_at,
+                } : {}),
             });
             await onConfirm(fields);
         } finally {
@@ -157,8 +202,83 @@ export default function PaymentMethodModal({
                         </div>
                     </div>
 
+                    {!isBulk && (
+                        <div style={field}>
+                            <span className="form-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Globe2 size={14} aria-hidden /> สกุลเงินที่รับ</span>
+                            <div role="radiogroup" aria-label="สกุลเงินที่รับ" style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                                {offered.map(c => {
+                                    const info = currencyInfo(c);
+                                    const on = currency === c;
+                                    return (
+                                        <button key={c} type="button" role="radio" aria-checked={on} onClick={() => pickCurrency(c)} title={info.name}
+                                            style={{
+                                                display: 'inline-flex', alignItems: 'center', gap: 4, minHeight: 34, padding: '0 10px', borderRadius: 999, cursor: 'pointer',
+                                                font: 'inherit', fontSize: '0.8125rem', fontWeight: on ? 600 : 500,
+                                                border: `1px solid ${on ? 'var(--color-primary, #0A6CC2)' : 'var(--color-gray-200, #DCE5EF)'}`,
+                                                background: on ? 'var(--color-primary-ultra-light, rgba(10, 108, 194, 0.08))' : 'var(--color-white, #FFFFFF)',
+                                                color: on ? 'var(--color-primary, #0A6CC2)' : 'var(--color-gray-700, #29435E)',
+                                            }}>
+                                            <span aria-hidden>{info.flag}</span> {c}
+                                        </button>
+                                    );
+                                })}
+                                <select className="form-input" aria-label="สกุลเงินอื่น" value={offered.includes(currency) ? '' : currency}
+                                    onChange={e => e.target.value && pickCurrency(e.target.value)} style={{ width: 'auto', minHeight: 34, padding: '0 8px', fontSize: '0.8125rem' }}>
+                                    <option value="">อื่นๆ…</option>
+                                    {CURRENCIES.filter(c => !offered.includes(c.code)).map(c => <option key={c.code} value={c.code}>{c.flag} {c.code} · {c.name}</option>)}
+                                </select>
+                            </div>
+                            {foreign && (
+                                <div style={{ marginTop: 4, padding: '10px 12px', borderRadius: 8, background: 'var(--color-gray-50, #F4F7FB)', border: '1px solid var(--color-gray-200, #DCE5EF)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                                        <span style={{ fontSize: '0.8125rem', color: 'var(--color-gray-700, #29435E)' }}>1 {currency} =</span>
+                                        <input className="form-input mono" inputMode="decimal" aria-label={`อัตรา บาทต่อ 1 ${currency}`}
+                                            value={rateEdited ? rateText : liveRate !== undefined ? formatRate(liveRate).replace(/,/g, '') : rateText}
+                                            onChange={e => { setRateEdited(true); setRateText(e.target.value.replace(/[^\d.]/g, '')); }}
+                                            style={{ width: 120, minHeight: 34, fontWeight: 600 }} />
+                                        <span style={{ fontSize: '0.8125rem', color: 'var(--color-gray-700, #29435E)' }}>บาท</span>
+                                        <button type="button" className="btn btn-ghost btn-sm" onClick={() => { setRateEdited(false); void fx.refresh(); }} disabled={fx.loading} title="ดึงอัตราล่าสุด">
+                                            <RefreshCw size={14} className={fx.loading ? 'spin' : undefined} /> อัตราล่าสุด
+                                        </button>
+                                    </div>
+                                    <span style={{ fontSize: '0.75rem', color: 'var(--color-gray-500, #557089)', lineHeight: 1.5 }}>
+                                        {rateEdited ? 'ใช้อัตราที่กรอกเอง (เช่น อัตรารับซื้อของธนาคาร/ร้านแลกเงิน)'
+                                            : liveRate !== undefined ? `อัตรากลางจาก ${fx.snap?.source} · อัปเดต ${thDateTime(fx.snap?.updated_at)} — แก้ได้ถ้าธนาคารให้อัตราอื่น`
+                                            : fx.error ? 'ดึงอัตราออนไลน์ไม่ได้ กรุณากรอกอัตราที่ใช้จริง' : 'กำลังดึงอัตราล่าสุด…'}
+                                    </span>
+                                    {amount !== undefined && rateOk && (
+                                        <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start' }} onClick={() => setForeignAmount(String(fromThb(amount, currency, rateNum)))}>
+                                            ยอดบิล {formatCurrency(amount)} ≈ {formatMoney(fromThb(amount, currency, rateNum), currency)} · ใช้ยอดนี้
+                                        </button>
+                                    )}
+                                    <button type="button" className="btn btn-ghost btn-sm" style={{ alignSelf: 'flex-start', color: 'var(--color-primary, #0A6CC2)' }} onClick={() => { onClose(); openView('currency'); }}>
+                                        ดูอัตราทั้งหมด / ตั้งค่าสกุลเงิน <ArrowRight size={13} />
+                                    </button>
+                                </div>
+                            )}
+                        </div>
+                    )}
+
                     <div style={{ display: 'grid', gridTemplateColumns: isBulk ? '1fr' : '1fr 1.15fr', gap: '0.75rem' }}>
-                        {!isBulk && (
+                        {!isBulk && foreign && (
+                            <label style={field}>
+                                <span className="form-label">จำนวนที่รับ ({currencyInfo(currency).code})</span>
+                                <input
+                                    className="form-input mono"
+                                    inputMode="decimal"
+                                    value={foreignAmount}
+                                    onChange={e => setForeignAmount(e.target.value.replace(/[^\d.,]/g, ''))}
+                                    style={{ fontVariantNumeric: 'tabular-nums', fontWeight: 600 }}
+                                    aria-label={`จำนวนเงินที่รับเป็น ${currency}`}
+                                />
+                                {foreignNum > 0 && rateOk && (
+                                    <span style={{ fontSize: '0.75rem', color: amount !== undefined && Math.abs(amountNum - amount) >= 0.01 ? 'var(--color-warning, #C2410C)' : 'var(--color-success, #15803D)' }}>
+                                        = {formatCurrency(amountNum)}{amount !== undefined && Math.abs(amountNum - amount) >= 0.01 ? ` (ต่างจากบิล ${formatCurrency(amountNum - amount)})` : ' ตรงกับยอดบิล'}
+                                    </span>
+                                )}
+                            </label>
+                        )}
+                        {!isBulk && !foreign && (
                             <label style={field}>
                                 <span className="form-label">จำนวนเงินที่รับจริง (฿)</span>
                                 <input

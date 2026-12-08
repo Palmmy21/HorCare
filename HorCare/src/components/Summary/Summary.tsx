@@ -5,7 +5,7 @@ import {
     CheckCircle, XCircle, AlertTriangle,
     FileText, Send, Lock, Download, Eye, Printer, BarChart3,
     Home, Zap, Droplets, Banknote, ClipboardList, Calendar, MapPin,
-    MessageCircle, Building2, Pencil, Image as ImageIcon
+    MessageCircle, Building2, Pencil, Image as ImageIcon, Receipt
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import app from '../../firebase/config';
@@ -22,6 +22,7 @@ import { categoryOf, UNIT_CATEGORY_LABELS } from '../../shared/unitCategory';
 import { issuerFor } from '../../shared/billIssuer';
 import PrintBillSlip from './PrintBillSlip';
 import BillEditModal from './BillEditModal';
+import { BillReceiptViewer } from '../Documents/BillReceiptViewer';
 import RentBillModal from './RentBillModal';
 import { adjustmentsTotal } from '../../shared/billAdjustments';
 import type { BillAdjustment } from '../../types';
@@ -81,6 +82,7 @@ export default function Summary({
 }: SummaryProps) {
     const [editingBillId, setEditingBillId] = useState<string | null>(null);
     const [editFocusHeader, setEditFocusHeader] = useState(false);
+    const [receiptOf, setReceiptOf] = useState<MonthlyBill | null>(null);
     const [issuingRent, setIssuingRent] = useState(false);
     const [showConfirm, setShowConfirm] = useState(false);
     const [isSending, setIsSending] = useState(false);
@@ -847,6 +849,11 @@ export default function Summary({
                                     <span className="doc-viewer-label">{sendingBillId === selectedBill.id ? 'กำลังส่ง...' : 'ส่ง LINE'}</span>
                                 </button>
                             )}
+                            {selectedBill.payment_status === 'paid' && (
+                                <button type="button" className="doc-viewer-btn" onClick={() => { setReceiptOf(selectedBill); closeBill(); }} title="ใบเสร็จรับเงินของบิลนี้">
+                                    <Receipt size={16} /> <span className="doc-viewer-label">ใบเสร็จ</span>
+                                </button>
+                            )}
                             <button type="button" className="doc-viewer-btn" onClick={() => handleDownloadBill(selectedBill)} title="บันทึกเป็นรูป สำหรับส่งทาง LINE หรือเก็บในอัลบั้ม">
                                 <ImageIcon size={16} /> <span className="doc-viewer-label">รูปภาพ</span>
                             </button>
@@ -868,6 +875,16 @@ export default function Summary({
                     </DocumentViewer>
                 );
             })()}
+
+            {receiptOf && (
+                <BillReceiptViewer
+                    bill={monthBills.find(b => b.id === receiptOf.id) ?? receiptOf}
+                    config={config}
+                    room={rooms.find(r => r.id === receiptOf.room_id)}
+                    unitName={unitName}
+                    onClose={() => setReceiptOf(null)}
+                />
+            )}
 
             {bulk && (
                 <BulkInvoiceExport

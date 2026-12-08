@@ -76,3 +76,8 @@ export function invoiceLines(bill: MonthlyBill): InvoiceLine[] {
 export function invoiceNumber(bill: Pick<MonthlyBill, 'month' | 'room_number'>): string {
   return `INV-${bill.month.replace('-', '')}-${String(bill.room_number ?? '').replace(/\s+/g, '')}`;
 }
+
+/** RCT-202610-101 — the receipt for a bill: the same stable key, so a reprint carries the same number. */
+export function receiptNumber(bill: Pick<MonthlyBill, 'month' | 'room_number'>): string {
+  return `RCT-${bill.month.replace('-', '')}-${String(bill.room_number ?? '').replace(/\s+/g, '')}`;
+}

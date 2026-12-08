@@ -45,6 +45,11 @@ export interface PaymentRecordFields {
   transaction_ref?: string;
   verification_status?: PaymentVerification;
   payment_note?: string;
+  paid_currency?: string;
+  paid_foreign_amount?: number;
+  fx_rate?: number;
+  fx_source?: string;
+  fx_rate_at?: string;
 }
 
 /** Drop empty strings/undefined so Firestore never receives `undefined`. */

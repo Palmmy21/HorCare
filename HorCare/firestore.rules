@@ -132,7 +132,7 @@ service cloud.firestore {
     function billPaymentFields() {
       return ['payment_status', 'payment_method', 'paid_at', 'paid_method', 'paid_amount', 'received_by',
               'bank_account', 'bank_account_id', 'transaction_ref', 'verification_status', 'payment_note',
-              'payment_date', 'updated_at'];
+              'payment_date', 'paid_currency', 'paid_foreign_amount', 'fx_rate', 'fx_source', 'fx_rate_at', 'updated_at'];
     }
 
     // A closed month's bill: its amounts are what went to the tenant and into the books.
