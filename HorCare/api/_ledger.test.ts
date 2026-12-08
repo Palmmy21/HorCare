@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./_firebase.js', async () => (await import('./_fake-firestore.js')).firebaseMock);
 
@@ -6,13 +6,11 @@ import handler, { cleanLedger } from './_ledger.js';
 import { addAuthUser, fakeReq, fakeRes, listPaths, read, resetFake, seed } from './_fake-firestore.js';
 import { permissionsForRole } from '../src/shared/permissions.js';
 import { balanceSheet, emptyLedger, profitAndLoss, trialBalance, trialTotals, type JournalEntry, type Ledger } from '../src/shared/ledger.js';
-import { todayTh } from '../src/shared/market.js';
 
 const OWNER = 'owner-1';
 const B1 = 'bld-1';
 const B2 = 'bld-2';
 const b1 = `users/${OWNER}/buildings/${B1}`;
-const today = todayTh();
 
 const bill = (id: string, room: string, over: Record<string, unknown> = {}) => ({
     id, room_id: room, room_number: room.toUpperCase(), month: '2026-10', room_rent: 3000, elec_bill: 400, water_bill: 100, common_fee: 0, total_bill: 3500,
@@ -20,7 +18,16 @@ const bill = (id: string, room: string, over: Record<string, unknown> = {}) => (
 });
 const goodLedger = (over: Partial<Ledger> = {}): Ledger => ({ ...emptyLedger('x'), name: 'บัญชีตลาด', legal_entity_name: 'บริษัททดสอบ', property_ids: [B1], ...over });
 
+// The fixtures are dated 2026 (bills of September and October, periods, the year-end close), and the ledger reads the
+// clock: the automatic run looks back 93 days, closing needs the year to be over, entries may not be dated in the
+// future. Pin today, so the tests mean the same thing whenever they run.
+const TODAY = '2026-11-15T05:00:00Z';
+const today = '2026-11-15';   // TODAY on a Thai calendar
+afterEach(() => { vi.useRealTimers(); });
+
 beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(TODAY));
     resetFake();
     for (const [u, n] of [[OWNER, 'Owner'], ['fin', 'Fin'], ['desk', 'Desk'], ['mgr', 'Mgr'], ['stranger', 'S']]) addAuthUser(u, `${u}@x.com`, n);
     seed(`users/${OWNER}`, { uid: OWNER });
