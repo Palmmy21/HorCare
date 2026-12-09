@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
+import { STARTING_PLAN, baht } from './shared/plans';
 import {
   LayoutDashboard, Settings as SettingsIcon,
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
@@ -1353,7 +1354,7 @@ function App() {
         {planProfile?.license === 'free' && !hasPaidSubscription && !sidebarCollapsed && (
           <button type="button" className="sidebar-upgrade-nudge sb-nudge" onClick={() => handleNavClick('pricing')}>
             <strong><Crown size={14} aria-hidden /> {!isStaff && canStartTrial(profile) ? `ทดลองใช้ Pro ฟรี ${TRIAL_DAYS} วัน` : 'อัปเกรดแพ็กเกจ'}</strong>
-            <span>{!isStaff && canStartTrial(profile) ? 'ใช้ได้ทุกฟีเจอร์ ไม่ต้องผูกบัตร' : 'เริ่มต้นเพียง ฿149/เดือน · ส่งบิล LINE'}</span>
+            <span>{!isStaff && canStartTrial(profile) ? 'ใช้ได้ทุกฟีเจอร์ ไม่ต้องผูกบัตร' : `เริ่มต้นเพียง ${baht(STARTING_PLAN.monthly)}/เดือน · ส่งบิล LINE`}</span>
           </button>
         )}
 

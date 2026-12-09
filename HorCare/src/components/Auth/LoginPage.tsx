@@ -1,4 +1,5 @@
 import { useState, lazy, Suspense } from 'react';
+import { STARTING_PLAN, baht } from '../../shared/plans';
 import {
     Mail, ArrowRight, Loader2, Eye, EyeOff, KeyRound, CheckCircle2,
     AlertTriangle, Smartphone, Cloud, Zap, Sparkles, ChevronLeft
@@ -266,7 +267,7 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
                     }}>
                         <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}><CheckCircle2 size={12} /> ทดลองใช้ Pro ฟรี {TRIAL_DAYS} วัน</span>
                         <span style={{ opacity: 0.35 }}>|</span>
-                        <span>เริ่มต้น ฿149/เดือน</span>
+                        <span>เริ่มต้น {baht(STARTING_PLAN.monthly)}/เดือน</span>
                     </div>
                 </div>
 
@@ -554,7 +555,7 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
                 {mode === 'login' && (
                     <div className="login-features">
                         <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Smartphone size={16} /> จดมิเตอร์ & ออกบิลไว</div>
-                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Zap size={16} /> ส่งบิล LINE เริ่ม ฿149/ด.</div>
+                        <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Zap size={16} /> ส่งบิล LINE เริ่ม {baht(STARTING_PLAN.monthly)}/ด.</div>
                         <div className="login-feature" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Cloud size={16} /> ข้อมูลปลอดภัยบน Cloud</div>
                     </div>
                 )}

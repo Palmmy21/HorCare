@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHECKOUT_AMOUNTS, isPaidPlan, isPlusOrAbove, isProOrAbove, parsePlan } from './plans';
+import { CHECKOUT_AMOUNTS, isPaidPlan, isPlusOrAbove, isProOrAbove, parsePlan, STARTING_PLAN, baht, canBuyPlan } from './plans';
 import { getMaxBuildings, getMaxRooms, PLAN_PRICES } from '../hooks/useSubscription';
 
 describe('plans', () => {
@@ -33,4 +33,22 @@ describe('plans', () => {
     expect(PLAN_PRICES.business).toEqual({ monthly: 679, yearly: 5000 });
     expect(PLAN_PRICES.small).toEqual({ monthly: 149, yearly: 950 });
   });
+});
+
+describe('plans on sale', () => {
+    it('only HorCare Pro and Business are sold to new customers', () => {
+        expect(canBuyPlan('large', null)).toBe(true);
+        expect(canBuyPlan('business', 'free')).toBe(true);
+        expect(canBuyPlan('small', null)).toBe(false);
+        expect(canBuyPlan('medium', 'large')).toBe(false);
+    });
+    it('an owner already on Start or Plus may still renew it', () => {
+        expect(canBuyPlan('small', 'small')).toBe(true);
+        expect(canBuyPlan('medium', 'medium')).toBe(true);
+    });
+    it('"เริ่มต้น" is the cheapest plan on sale, from the checkout amounts', () => {
+        expect(STARTING_PLAN).toEqual({ plan: 'large', name: 'HorCare Pro', monthly: 399, yearly: 2990 });
+        expect(baht(STARTING_PLAN.monthly)).toBe('฿399');
+        expect(baht(2990)).toBe('฿2,990');
+    });
 });

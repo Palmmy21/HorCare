@@ -1,4 +1,5 @@
 import { useState, useEffect, memo } from 'react';
+import { CHECKOUT_AMOUNTS } from '../../shared/plans';
 import toast from 'react-hot-toast';
 import {
     Check, X, Clock, ChevronLeft, ShieldCheck, Zap, MessageCircle, Loader2,
@@ -69,7 +70,7 @@ interface Plan {
 const PLANS: Plan[] = [
     {
         id: 'small', name: 'Start', icon: Home, roomRange: 'สูงสุด 50 ห้อง · 1 หอ',
-        monthlyPrice: 149, yearlyPrice: 950, originalYearlyPrice: 1788,
+        monthlyPrice: CHECKOUT_AMOUNTS.monthly_small, yearlyPrice: CHECKOUT_AMOUNTS.yearly_small, originalYearlyPrice: 1788,
         features: [
             'ห้องสูงสุด 50 ห้อง · 1 หอพัก',
             'จดมิเตอร์ไฟ / น้ำ + ออกบิลอัตโนมัติ',
@@ -85,7 +86,7 @@ const PLANS: Plan[] = [
     },
     {
         id: 'medium', name: 'Plus', icon: Building, roomRange: 'สูงสุด 150 ห้อง · 5 หอ',
-        monthlyPrice: 259, yearlyPrice: 1590, originalYearlyPrice: 3108,
+        monthlyPrice: CHECKOUT_AMOUNTS.monthly_medium, yearlyPrice: CHECKOUT_AMOUNTS.yearly_medium, originalYearlyPrice: 3108,
         features: [
             'ห้องสูงสุด 150 ห้อง · 5 หอพัก',
             'ทุกอย่างของ Start',
@@ -100,7 +101,7 @@ const PLANS: Plan[] = [
     },
     {
         id: 'large', name: 'HorCare', icon: Building2, roomRange: 'ไม่จำกัดห้อง · 10 หอ',
-        monthlyPrice: 399, yearlyPrice: 2990, originalYearlyPrice: 4788,
+        monthlyPrice: CHECKOUT_AMOUNTS.monthly_large, yearlyPrice: CHECKOUT_AMOUNTS.yearly_large, originalYearlyPrice: 4788,
         features: [
             'ห้องไม่จำกัด · สูงสุด 10 หอพัก',
             'ผู้ช่วย AI ส่วนตัว "น้องแคร์"',
@@ -118,7 +119,7 @@ const PLANS: Plan[] = [
     },
     {
         id: 'business', name: 'Business', icon: Briefcase, roomRange: 'ไม่จำกัดห้อง · ไม่จำกัดสาขา',
-        monthlyPrice: 679, yearlyPrice: 5000, originalYearlyPrice: 8148,
+        monthlyPrice: CHECKOUT_AMOUNTS.monthly_business, yearlyPrice: CHECKOUT_AMOUNTS.yearly_business, originalYearlyPrice: 8148,
         features: [
             'สำหรับเจ้าของธุรกิจหลายแห่ง: ไม่จำกัดสาขาและห้อง',
             'ทุกอย่างของ HorCare Pro',

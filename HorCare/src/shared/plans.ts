@@ -38,3 +38,24 @@ export const CHECKOUT_AMOUNTS: Record<string, number> = {
     monthly_large: 399, yearly_large: 2990,
     monthly_business: 679, yearly_business: 5000,
 };
+
+/**
+ * The plans on sale to new customers right now. Start and Plus are closed: owners already on one may still renew it
+ * (canBuyPlan), nobody new can buy it.
+ */
+export const OPEN_PLANS: readonly PlanKey[] = ['large', 'business'];
+
+export const PLAN_DISPLAY_NAMES: Record<PlanKey, string> = { small: 'Start', medium: 'Plus', large: 'HorCare Pro', business: 'Business' };
+
+/** May this account check out `plan`? An open plan, or a renewal of the closed plan it is on already. */
+export function canBuyPlan(plan: string, currentPlan: string | null | undefined): boolean {
+    return (OPEN_PLANS as readonly string[]).includes(plan) || (!!currentPlan && plan === currentPlan);
+}
+
+/** The cheapest plan on sale: what "เริ่มต้น ฿…" says everywhere, so a price change cannot leave an old figure behind. */
+export const STARTING_PLAN: { plan: PlanKey; name: string; monthly: number; yearly: number } = (() => {
+    const plan = [...OPEN_PLANS].sort((a, b) => CHECKOUT_AMOUNTS[`monthly_${a}`] - CHECKOUT_AMOUNTS[`monthly_${b}`])[0];
+    return { plan, name: PLAN_DISPLAY_NAMES[plan], monthly: CHECKOUT_AMOUNTS[`monthly_${plan}`], yearly: CHECKOUT_AMOUNTS[`yearly_${plan}`] };
+})();
+
+export const baht = (n: number): string => `฿${n.toLocaleString('en-US')}`;

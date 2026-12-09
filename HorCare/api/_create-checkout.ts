@@ -3,7 +3,7 @@ import Stripe from 'stripe';
 import { db, admin } from './_firebase.js';
 
 import { errorInfo } from '../src/shared/errorInfo.js';
-import { CHECKOUT_AMOUNTS } from '../src/shared/plans.js';
+import { CHECKOUT_AMOUNTS, canBuyPlan } from '../src/shared/plans.js';
 
 function getStripe(): Stripe {
     const key = process.env.STRIPE_SECRET_KEY;
@@ -55,6 +55,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const amount = CHECKOUT_AMOUNTS[licenseKey];
         if (!amount) {
             res.status(400).json({ error: `ไม่พบราคาสำหรับ ${licenseKey}` });
+            return;
+        }
+
+        // Start and Plus are no longer sold: only an owner already on one may renew it
+        const currentPlan = (await db.collection('users').doc(uid).get()).data()?.plan_name as string | undefined;
+        if (!canBuyPlan(plan, currentPlan)) {
+            res.status(400).json({ error: 'plan_not_available', message: 'แพ็กเกจนี้ปิดรับสมัครใหม่แล้ว กรุณาเลือก HorCare Pro หรือ Business' });
             return;
         }
 

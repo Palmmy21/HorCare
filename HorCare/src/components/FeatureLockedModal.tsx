@@ -1,4 +1,5 @@
 import { X, Lock, Sparkles, ArrowUpRight } from 'lucide-react';
+import { STARTING_PLAN, baht } from '../shared/plans';
 import { TRIAL_DAYS } from '../shared/trial';
 
 interface Props {
@@ -68,7 +69,7 @@ export default function FeatureLockedModal({ featureName, onClose, onUpgrade, ca
           marginBottom: '1.25rem',
           fontSize: '0.8125rem', color: 'var(--color-gray-700, #29435E)', lineHeight: 1.55,
         }}>
-          แพ็กเกจเริ่มต้นเพียง <strong style={{ color: 'var(--color-gray-900, #102A43)', fontVariantNumeric: 'tabular-nums' }}>฿149/เดือน</strong> (Start) หรือ <strong style={{ color: 'var(--color-gray-900, #102A43)', fontVariantNumeric: 'tabular-nums' }}>฿950/ปี</strong>
+          แพ็กเกจเริ่มต้นเพียง <strong style={{ color: 'var(--color-gray-900, #102A43)', fontVariantNumeric: 'tabular-nums' }}>{baht(STARTING_PLAN.monthly)}/เดือน</strong> ({STARTING_PLAN.name}) หรือ <strong style={{ color: 'var(--color-gray-900, #102A43)', fontVariantNumeric: 'tabular-nums' }}>{baht(STARTING_PLAN.yearly)}/ปี</strong>
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
