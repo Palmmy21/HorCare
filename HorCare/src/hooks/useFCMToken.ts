@@ -1,117 +1,79 @@
-import { useEffect, useRef, useState } from 'react';
-import { getToken, onMessage } from 'firebase/messaging';
-import { messagingPromise, firebaseConfig } from '../firebase/config';
+import { useEffect, useState } from 'react';
+import { getToken } from 'firebase/messaging';
+import { messagingPromise } from '../firebase/config';
 import { apiPost } from '../utils/api';
 
 const VAPID_KEY = import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined;
-const SW_PATH = '/firebase-messaging-sw.js';
+/** The separate worker notifications used to come through. Two workers on one site is what phones drop pushes for. */
+const LEGACY_SCOPE = '/firebase-cloud-messaging-push-scope';
 
-async function registerFCMServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+/** The app's one service worker (VitePWA's sw.js, which also shows pushes: public/push-sw.js). */
+async function appWorker(): Promise<ServiceWorkerRegistration | null> {
     if (!('serviceWorker' in navigator)) return null;
-    try {
-        // Use dedicated scope so it does not overwrite the root PWA Service Worker (VitePWA /sw.js)
-        const reg = await navigator.serviceWorker.register(SW_PATH, { scope: '/firebase-cloud-messaging-push-scope' });
-        // Pass Firebase config to SW so it can init without bundler
-        if (reg.active) {
-            reg.active.postMessage({ type: 'FIREBASE_CONFIG', config: firebaseConfig });
-        } else {
-            const sw = reg.installing || reg.waiting;
-            if (sw) {
-                sw.addEventListener('statechange', () => {
-                    if (sw.state === 'activated') {
-                        sw.postMessage({ type: 'FIREBASE_CONFIG', config: firebaseConfig });
-                    }
-                });
-            }
-        }
-        return reg;
-    } catch {
-        return null;
-    }
+    // the worker is registered by the app on load; wait for it, but not forever
+    const ready = await Promise.race([
+        navigator.serviceWorker.ready,
+        new Promise<null>(r => setTimeout(() => r(null), 10_000)),
+    ]);
+    return ready ?? (await navigator.serviceWorker.getRegistration('/')) ?? null;
 }
+
+async function dropLegacyWorker(): Promise<void> {
+    try {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.filter(r => new URL(r.scope).pathname.startsWith(LEGACY_SCOPE)).map(r => r.unregister()));
+    } catch { /* nothing to clean up */ }
+}
+
+export type PushSetup = 'off' | 'no_key' | 'unsupported' | 'working' | 'ready' | 'failed';
 
 /**
  * Register this device for notifications that arrive with the app closed. `permission` is passed so that the moment
  * the person allows notifications (from the bell), the device registers — without waiting for the next visit.
+ *
+ * The token is sent to the server every time the app opens (and when it comes back to the front after a day), so a
+ * token the browser rotated is never left stale; the server drops tokens that FCM says are gone.
  */
 export function useFCMToken(uid: string | null, permission?: string) {
     const [token, setToken] = useState<string | null>(null);
+    const [status, setStatus] = useState<PushSetup>('off');
     const [error, setError] = useState<string | null>(null);
-    const savedRef = useRef<string | null>(null);
 
     useEffect(() => {
-        if (!uid || !VAPID_KEY) return;
-        if (!('Notification' in window) || Notification.permission === 'denied') return;
+        if (!uid) return;
+        if (!VAPID_KEY) { setStatus('no_key'); return; }
+        if (!('Notification' in window) || !('serviceWorker' in navigator)) { setStatus('unsupported'); return; }
+        if (Notification.permission !== 'granted') { setStatus('off'); return; }
 
         let cancelled = false;
+        let lastSync = 0;
 
-        async function init() {
+        async function sync() {
+            setStatus('working');
             try {
                 const messaging = await messagingPromise;
-                if (!messaging || cancelled) return;
-
-                const swReg = await registerFCMServiceWorker();
-                if (!swReg || cancelled) return;
-
-                const fcmToken = await getToken(messaging, {
-                    vapidKey: VAPID_KEY,
-                    serviceWorkerRegistration: swReg,
-                });
-
+                if (!messaging) { if (!cancelled) setStatus('unsupported'); return; }
+                const reg = await appWorker();
+                if (!reg) throw new Error('service worker not available');
+                await dropLegacyWorker();
+                const fcmToken = await getToken(messaging, { vapidKey: VAPID_KEY, serviceWorkerRegistration: reg });
                 if (cancelled || !fcmToken) return;
-                setToken(fcmToken);
-
-                // Persist token (upsert) so the backend can push to this device
-                if (savedRef.current !== fcmToken) {
-                    savedRef.current = fcmToken;
-                    // Through the server, not straight to the database: the rules only let an account with its own
-                    // active plan write here, which a staff account (accounting, front desk, …) never has.
-                    await apiPost('alerts', { action: 'token_save', token: fcmToken, ua: navigator.userAgent.slice(0, 100) });
-                }
-
-                // Foreground messages — show system notification while app is open
-                onMessage(messaging, async (payload) => {
-                    if (cancelled) return;
-                    const title = payload.notification?.title || 'HorCare';
-                    const body  = payload.notification?.body  || '';
-                    const url   = (payload.data as Record<string, string>)?.url || '/';
-                    if (Notification.permission === 'granted') {
-                        try {
-                            if (swReg) {
-                                await swReg.showNotification(title, {
-                                    body,
-                                    icon: '/logo-icon.png?v=2',
-                                    badge: '/logo-icon.png?v=2',
-                                    data: { url },
-                                    // @ts-expect-error — vibrate is valid in mobile browsers
-                                    vibrate: [200, 100, 200],
-                                });
-                                return;
-                            }
-                        } catch {
-                            // Fallback to desktop Notification if SW fails
-                        }
-
-                        try {
-                            const n = new Notification(title, {
-                                body,
-                                icon: '/logo-icon.png?v=2',
-                                badge: '/logo-icon.png?v=2',
-                            });
-                            n.onclick = () => { n.close(); window.focus(); window.location.href = url; };
-                        } catch {
-                            // silent
-                        }
-                    }
-                });
+                // Through the server, not straight to the database: the rules only let an account with its own
+                // active plan write here, which a staff account (accounting, front desk, …) never has.
+                await apiPost('alerts', { action: 'token_save', token: fcmToken, ua: navigator.userAgent.slice(0, 100) });
+                lastSync = Date.now();
+                if (!cancelled) { setToken(fcmToken); setStatus('ready'); setError(null); }
             } catch (e: unknown) {
-                if (!cancelled) setError((e as Error)?.message ?? String(e));
+                if (!cancelled) { setStatus('failed'); setError((e as Error)?.message ?? String(e)); }
             }
         }
 
-        init();
-        return () => { cancelled = true; };
+        void sync();
+        // an app left open in a tab for days: re-register when it comes back to the front
+        const onVisible = () => { if (document.visibilityState === 'visible' && Date.now() - lastSync > 24 * 3600_000) void sync(); };
+        document.addEventListener('visibilitychange', onVisible);
+        return () => { cancelled = true; document.removeEventListener('visibilitychange', onVisible); };
     }, [uid, permission]);
 
-    return { token, error };
+    return { token, status, error };
 }

@@ -28,6 +28,22 @@ function applyPatch(base: Data, patch: Data): Data {
     return next;
 }
 
+/** update() reads 'a.b' as a field inside a map, as Firestore does. */
+function applyUpdate(base: Data, patch: Data): Data {
+    const next = structuredClone(base) as Data;
+    for (const [k, v] of Object.entries(patch)) {
+        const parts = k.split('.');
+        let at = next as Record<string, unknown>;
+        for (const p of parts.slice(0, -1)) {
+            if (!at[p] || typeof at[p] !== 'object') at[p] = {};
+            at = at[p] as Record<string, unknown>;
+        }
+        const last = parts[parts.length - 1];
+        if (v === DELETE_FIELD) delete at[last]; else at[last] = v;
+    }
+    return next;
+}
+
 function docRef(path: string) {
     return {
         path,
@@ -46,7 +62,7 @@ function docRef(path: string) {
         update: async (patch: Data) => {
             const cur = store.get(path);
             if (!cur) throw new Error(`NOT_FOUND: ${path}`);
-            store.set(path, applyPatch(cur, patch));
+            store.set(path, applyUpdate(cur, patch));
         },
         delete: async () => { store.delete(path); },
     };

@@ -1,8 +1,15 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
 import { CreditCard, Wrench, Sparkles, X, CheckCircle2, AlertCircle } from 'lucide-react';
-import type { MonthlyBill, Fine, MaintenanceRequest, CleaningRequest, MaintenanceStatus, CleaningStatus } from '../types';
+import type { MaintenanceRequest, CleaningRequest, MaintenanceStatus, CleaningStatus } from '../types';
 import { usePushNotification } from '../hooks/usePushNotification';
 
+/**
+ * Pop-ups for status changes the team makes to repairs and housekeeping jobs on the property on screen.
+ *
+ * New repairs, new housekeeping requests and slips are NOT announced here any more: the server raises an alert for each
+ * (users/{uid}/inbox), which the bell and its pop-up show on every property, with the app closed too (push). Watching
+ * the data on screen for "new" items missed some and repeated old ones whenever the list loaded or the property changed.
+ */
 export type ToastKind =
   | 'slip'
   | 'maintenance_new'
@@ -76,19 +83,6 @@ function playNotificationSound() {
   }
 }
 
-function getMaintCategoryLabel(category?: string): string {
-  switch (category) {
-    case 'electric': return 'ระบบไฟ';
-    case 'plumbing': return 'ระบบประปา';
-    case 'appliance': return 'เครื่องใช้ไฟฟ้า';
-    case 'door_window': return 'ประตู/หน้าต่าง';
-    case 'bathroom': return 'ห้องน้ำ';
-    case 'ac': return 'เครื่องปรับอากาศ';
-    case 'furniture': return 'เฟอร์นิเจอร์';
-    default: return 'แจ้งซ่อมทั่วไป';
-  }
-}
-
 function getMaintStatusLabel(status: MaintenanceStatus | string): string {
   switch (status) {
     case 'open': return 'รอดำเนินการ';
@@ -96,22 +90,6 @@ function getMaintStatusLabel(status: MaintenanceStatus | string): string {
     case 'done': return 'ซ่อมเสร็จสิ้นแล้ว';
     case 'rejected': return 'ปฏิเสธ / ยกเลิก';
     default: return status;
-  }
-}
-
-function getCleaningServiceLabel(service?: string): string {
-  switch (service) {
-    case 'general':
-    case 'general_cleaning': return 'ทำความสะอาดทั่วไป';
-    case 'bathroom':
-    case 'bathroom_cleaning': return 'ล้างห้องน้ำ';
-    case 'balcony': return 'ล้างระเบียง / ซักล้าง';
-    case 'bed_linen': return 'เปลี่ยนผ้าปู / ซักรีด';
-    case 'deep':
-    case 'deep_cleaning': return 'บิ๊กคลีนนิ่ง';
-    case 'checkout':
-    case 'move_out_cleaning': return 'ทำความสะอาดก่อนย้ายออก';
-    default: return 'งานแม่บ้าน';
   }
 }
 
@@ -129,12 +107,9 @@ function getCleaningStatusLabel(status: CleaningStatus | string): string {
 }
 
 interface Props {
-  bills: MonthlyBill[];
-  fines?: Fine[];
   maintenanceRequests: MaintenanceRequest[];
   cleaningRequests?: CleaningRequest[];
   buildingId?: string | null;
-  onGoToPayments: () => void;
   onGoToMaintenance: () => void;
   onGoToCleaning?: () => void;
   /** Kinds this person switched off (the alert settings): no toast, no sound, no system notification. */
@@ -142,12 +117,9 @@ interface Props {
 }
 
 export default function SlipNotificationToast({
-  bills,
-  fines = [],
   maintenanceRequests,
   cleaningRequests = [],
   buildingId,
-  onGoToPayments,
   onGoToMaintenance,
   onGoToCleaning,
   muted,
@@ -161,11 +133,9 @@ export default function SlipNotificationToast({
   // Baseline tracking maps
   const knownMaint = useRef<Map<string, { status: string; updated_at?: string }>>(new Map());
   const knownCleaning = useRef<Map<string, { status: string; updated_at?: string }>>(new Map());
-  const knownSlips = useRef<Map<string, { status?: string; submitted_at?: string }>>(new Map());
 
   const maintInit = useRef(false);
   const cleanInit = useRef(false);
-  const slipInit = useRef(false);
   const lastBuildingId = useRef<string | null | undefined>(buildingId);
 
   // Reset baseline caches when switching buildings
@@ -174,10 +144,8 @@ export default function SlipNotificationToast({
       lastBuildingId.current = buildingId;
       knownMaint.current.clear();
       knownCleaning.current.clear();
-      knownSlips.current.clear();
       maintInit.current = false;
       cleanInit.current = false;
-      slipInit.current = false;
     }
   }, [buildingId]);
 
@@ -210,15 +178,13 @@ export default function SlipNotificationToast({
       return;
     }
 
-    const newItems: MaintenanceRequest[] = [];
     const statusChangedItems: { req: MaintenanceRequest; oldStatus: string; newStatus: string }[] = [];
 
     maintenanceRequests.forEach(r => {
       const prev = knownMaint.current.get(r.id);
       if (!prev) {
-        // Newly added request
+        // a new request: the inbox alert (raised by the server) announces it; here it is only remembered
         knownMaint.current.set(r.id, { status: r.status, updated_at: r.updated_at });
-        newItems.push(r);
       } else if (prev.status !== r.status) {
         // Status changed
         const oldStatus = prev.status;
@@ -229,31 +195,10 @@ export default function SlipNotificationToast({
       }
     });
 
-    if (mutedRef.current?.('maintenance_new')) newItems.length = 0;
     if (mutedRef.current?.('maintenance_status')) statusChangedItems.length = 0;
-    if (newItems.length > 0 || statusChangedItems.length > 0) {
+    if (statusChangedItems.length > 0) {
       playNotificationSound();
     }
-
-    // Fire notifications for newly created requests
-    newItems.forEach(r => {
-      const isUrgent = r.urgency === 'urgent';
-      const cat = getMaintCategoryLabel(r.category);
-      const title = `🛠️ แจ้งซ่อมใหม่ ห้อง ${r.room_number}${isUrgent ? ' (ด่วน!)' : ''}`;
-      const body = `[${cat}] ${r.description ? r.description.slice(0, 70) : 'มีรายการแจ้งซ่อมใหม่'}`;
-
-      notify(title, { body, tag: `maint-new-${r.id}-${Date.now()}` });
-      addToast({
-        id: `maint-new-${r.id}-${Date.now()}`,
-        kind: 'maintenance_new',
-        title: `แจ้งซ่อมใหม่${isUrgent ? ' (ด่วน!)' : ''}`,
-        roomNumber: r.room_number,
-        description: body,
-        urgency: r.urgency,
-        actionText: 'ดูที่แจ้งซ่อม →',
-        onAction: onGoToMaintenance,
-      });
-    });
 
     // Fire notifications for status changes
     statusChangedItems.forEach(({ req, newStatus }) => {
@@ -284,15 +229,13 @@ export default function SlipNotificationToast({
       return;
     }
 
-    const newItems: CleaningRequest[] = [];
     const statusChangedItems: { req: CleaningRequest; oldStatus: string; newStatus: string }[] = [];
 
     cleaningRequests.forEach(r => {
       const prev = knownCleaning.current.get(r.id);
       if (!prev) {
-        // Newly added cleaning request
+        // a new request: announced by the inbox alert; here it is only remembered
         knownCleaning.current.set(r.id, { status: r.status, updated_at: r.updated_at });
-        newItems.push(r);
       } else if (prev.status !== r.status) {
         // Status changed
         const oldStatus = prev.status;
@@ -303,31 +246,10 @@ export default function SlipNotificationToast({
       }
     });
 
-    if (mutedRef.current?.('cleaning_new')) newItems.length = 0;
     if (mutedRef.current?.('cleaning_status')) statusChangedItems.length = 0;
-    if (newItems.length > 0 || statusChangedItems.length > 0) {
+    if (statusChangedItems.length > 0) {
       playNotificationSound();
     }
-
-    // Fire notifications for newly created cleaning requests
-    newItems.forEach(r => {
-      const isUrgent = r.urgency === 'urgent';
-      const svc = getCleaningServiceLabel(r.service_type);
-      const title = `🧹 งานแม่บ้านใหม่ ห้อง ${r.room_number}${isUrgent ? ' (ด่วน!)' : ''}`;
-      const body = `[${svc}] ${r.description ? r.description.slice(0, 70) : (r.preferred_date ? `ต้องการวันที่: ${r.preferred_date}` : 'มีคำขอใหม่')}`;
-
-      notify(title, { body, tag: `clean-new-${r.id}-${Date.now()}` });
-      addToast({
-        id: `clean-new-${r.id}-${Date.now()}`,
-        kind: 'cleaning_new',
-        title: `งานแม่บ้านใหม่${isUrgent ? ' (ด่วน!)' : ''}`,
-        roomNumber: r.room_number,
-        description: body,
-        urgency: r.urgency,
-        actionText: 'ดูที่งานแม่บ้าน →',
-        onAction: onGoToCleaning ?? onGoToMaintenance,
-      });
-    });
 
     // Fire notifications for status changes
     statusChangedItems.forEach(({ req, newStatus }) => {
@@ -347,104 +269,6 @@ export default function SlipNotificationToast({
       });
     });
   }, [cleaningRequests, notify, addToast, onGoToCleaning, onGoToMaintenance]);
-
-  // ── 3. Payment Slip Notifications (Bills & Fines) ─────────────────────────
-  useEffect(() => {
-    if (!slipInit.current) {
-      bills.forEach(b => {
-        knownSlips.current.set(b.id, {
-          status: b.payment_status,
-          submitted_at: b.slip_submitted_at,
-        });
-      });
-      fines.forEach(f => {
-        knownSlips.current.set(`fine-${f.id}`, {
-          status: f.status,
-          submitted_at: f.slip_submitted_at,
-        });
-      });
-      slipInit.current = true;
-      return;
-    }
-
-    const freshSlips: {
-      id: string;
-      roomNumber: string;
-      amount: number;
-      isAutoVerified: boolean;
-      isFine: boolean;
-    }[] = [];
-
-    // Check monthly bills
-    bills.forEach(b => {
-      const prev = knownSlips.current.get(b.id);
-      const hasSlipNow = b.payment_status === 'pending' || !!b.slip_submitted_at || !!b.slip_image;
-      const prevHadSlip = prev && (prev.status === 'pending' || !!prev.submitted_at);
-
-      if (hasSlipNow && (!prev || !prevHadSlip || (b.slip_submitted_at && b.slip_submitted_at !== prev.submitted_at))) {
-        const isAutoVerified = b.payment_status === 'paid' && !!b.verify_note?.includes('AI');
-        freshSlips.push({
-          id: `bill-${b.id}`,
-          roomNumber: b.room_number,
-          amount: b.total_bill,
-          isAutoVerified,
-          isFine: false,
-        });
-      }
-      knownSlips.current.set(b.id, {
-        status: b.payment_status,
-        submitted_at: b.slip_submitted_at,
-      });
-    });
-
-    // Check fines
-    fines.forEach(f => {
-      const key = `fine-${f.id}`;
-      const prev = knownSlips.current.get(key);
-      const hasSlipNow = f.status === 'pending' || !!f.slip_submitted_at || !!f.slip_image;
-      const prevHadSlip = prev && (prev.status === 'pending' || !!prev.submitted_at);
-
-      if (hasSlipNow && (!prev || !prevHadSlip || (f.slip_submitted_at && f.slip_submitted_at !== prev.submitted_at))) {
-        const isAutoVerified = f.status === 'paid' && !!f.note?.includes('AI');
-        freshSlips.push({
-          id: key,
-          roomNumber: f.room_number,
-          amount: f.amount,
-          isAutoVerified,
-          isFine: true,
-        });
-      }
-      knownSlips.current.set(key, {
-        status: f.status,
-        submitted_at: f.slip_submitted_at,
-      });
-    });
-
-    if (mutedRef.current?.('slip')) freshSlips.length = 0;
-    if (freshSlips.length > 0) {
-      playNotificationSound();
-    }
-
-    freshSlips.forEach(s => {
-      const title = s.isAutoVerified
-        ? `✅ ตรวจสอบสลิปผ่าน AI แล้ว ห้อง ${s.roomNumber}`
-        : `💳 ได้รับสลิปชำระเงินใหม่ ห้อง ${s.roomNumber}`;
-      const body = s.isAutoVerified
-        ? `ยอดชำระ ฿${s.amount.toLocaleString()} (ตรวจสอบผ่านโดย AI แล้ว)`
-        : `ยอดชำระ ฿${s.amount.toLocaleString()} (ผู้เช่าแนบสลิปแล้ว คลิกเพื่อตรวจสอบ)`;
-
-      notify(title, { body, tag: `slip-${s.id}-${Date.now()}` });
-      addToast({
-        id: `slip-${s.id}-${Date.now()}`,
-        kind: 'slip',
-        title: s.isAutoVerified ? 'ตรวจสลิปสำเร็จ (AI)' : 'ได้รับสลิปใหม่',
-        roomNumber: s.roomNumber,
-        description: body,
-        actionText: 'ดูที่การชำระเงิน →',
-        onAction: onGoToPayments,
-      });
-    });
-  }, [bills, fines, notify, addToast, onGoToPayments]);
 
   if (!toasts.length) return null;
 

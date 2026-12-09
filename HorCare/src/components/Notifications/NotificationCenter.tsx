@@ -4,6 +4,8 @@ import type { Inbox } from '../../hooks/useInbox';
 import { ALERT_INFO, alertTypesFor, wantsAlert, wantsPush, type InboxItem } from '../../shared/alerts';
 import type { Permission } from '../../shared/permissions';
 import type { NotifPermission } from '../../hooks/usePushNotification';
+import type { PushSetup } from '../../hooks/useFCMToken';
+import { apiPost } from '../../utils/api';
 
 function ago(iso: string): string {
     const min = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
@@ -23,14 +25,56 @@ interface BellProps {
     /** The device's permission for notifications outside the app, and how to ask for it. */
     pushPermission: NotifPermission;
     onEnablePush: () => void;
+    /** whether this device is registered for pushes (useFCMToken) */
+    pushStatus?: PushSetup;
     className?: string;
+}
+
+const isIos = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isStandalone = () => window.matchMedia?.('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
+
+/** Sends a real push to this account's devices, and says plainly what happened. */
+function TestPush({ status }: { status?: PushSetup }) {
+    const [busy, setBusy] = useState(false);
+    const [result, setResult] = useState<string | null>(null);
+    const run = async () => {
+        setBusy(true);
+        setResult(null);
+        try {
+            const r = await apiPost<{ devices: number; sent: number; errors: string[] }>('alerts', { action: 'test_push' });
+            setResult(r.devices === 0
+                ? 'ยังไม่มีเครื่องที่ลงทะเบียนรับแจ้งเตือน ลองปิดแล้วเปิดแอปใหม่ แล้วกดทดสอบอีกครั้ง'
+                : r.sent > 0
+                    ? `ส่งแล้ว ${r.sent} เครื่อง ถ้าไม่เด้ง ตรวจว่าเปิดการแจ้งเตือนของเบราว์เซอร์/แอปในตั้งค่าเครื่อง และไม่ได้เปิดโหมดห้ามรบกวน`
+                    : `ส่งไม่สำเร็จ: ${r.errors[0] ?? 'ไม่ทราบสาเหตุ'}`);
+        } catch (e) {
+            setResult(`ส่งไม่สำเร็จ: ${(e as Error).message}`);
+        } finally {
+            setBusy(false);
+        }
+    };
+    const statusText: Partial<Record<PushSetup, string>> = {
+        working: 'กำลังลงทะเบียนเครื่องนี้…',
+        ready: 'เครื่องนี้ลงทะเบียนรับแจ้งเตือนแล้ว',
+        failed: 'ลงทะเบียนเครื่องนี้ไม่สำเร็จ ลองโหลดหน้าใหม่',
+        no_key: 'ระบบยังไม่ได้ตั้งค่า Web Push (VAPID key) กรุณาติดต่อทีมงาน HorCare',
+    };
+    return (
+        <div className="notif-test">
+            {status && statusText[status] && <small>{statusText[status]}</small>}
+            <button type="button" className="btn btn-outline btn-sm" disabled={busy} onClick={() => void run()}>
+                <BellRing size={14} aria-hidden /> {busy ? 'กำลังส่ง…' : 'ส่งการแจ้งเตือนทดสอบ'}
+            </button>
+            {result && <small role="status">{result}</small>}
+        </div>
+    );
 }
 
 /**
  * The bell: how many alerts are new, the recent list, and this person's own switches — here rather than in Settings,
  * because accounting, front desk, housekeepers and technicians cannot open Settings but still choose what reaches them.
  */
-export function NotificationBell({ inbox, permissions, onOpen, pushPermission, onEnablePush, className }: BellProps) {
+export function NotificationBell({ inbox, permissions, onOpen, pushPermission, onEnablePush, pushStatus, className }: BellProps) {
     const [open, setOpen] = useState(false);
     const [tab, setTab] = useState<'list' | 'settings'>('list');
     const root = useRef<HTMLDivElement>(null);
@@ -103,13 +147,18 @@ export function NotificationBell({ inbox, permissions, onOpen, pushPermission, o
                         <div className="notif-settings">
                             <div className="notif-push">
                                 {pushPermission === 'granted' ? (
-                                    <label className="notif-switch">
-                                        <span>
-                                            <strong>แจ้งเตือนแม้ปิดแอป</strong>
-                                            <small>เด้งบนเครื่องนี้เหมือนแอปทั่วไป แม้ไม่ได้เปิด HorCare อยู่</small>
-                                        </span>
-                                        <input type="checkbox" checked={pushOn} onChange={e => inbox.setPref('push', e.target.checked)} />
-                                    </label>
+                                    <>
+                                        <label className="notif-switch">
+                                            <span>
+                                                <strong>แจ้งเตือนแม้ปิดแอป</strong>
+                                                <small>เด้งบนเครื่องนี้เหมือนแอปทั่วไป แม้ไม่ได้เปิด HorCare อยู่</small>
+                                            </span>
+                                            <input type="checkbox" checked={pushOn} onChange={e => inbox.setPref('push', e.target.checked)} />
+                                        </label>
+                                        {pushOn && <TestPush status={pushStatus} />}
+                                    </>
+                                ) : pushPermission === 'unsupported' && isIos() && !isStandalone() ? (
+                                    <p className="notif-note"><BellOff size={16} aria-hidden /> บน iPhone / iPad: เปิด HorCare ใน Safari → กดปุ่มแชร์ → “เพิ่มไปยังหน้าจอโฮม” แล้วเปิดจากไอคอนนั้น จึงเปิดแจ้งเตือนได้ (iOS 16.4 ขึ้นไป)</p>
                                 ) : pushPermission === 'denied' ? (
                                     <p className="notif-note"><BellOff size={16} aria-hidden /> เครื่องนี้ปิดการแจ้งเตือนของ HorCare ไว้ เปิดได้ที่การตั้งค่าเว็บไซต์ของเบราว์เซอร์ แล้วโหลดหน้าใหม่</p>
                                 ) : pushPermission === 'unsupported' ? (

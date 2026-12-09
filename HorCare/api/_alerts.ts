@@ -63,32 +63,49 @@ async function recipientsOf(ownerUid: string, buildingId: string, type: AlertTyp
     return [...new Set(out)];
 }
 
-async function pushToDevices(uid: string, item: InboxItem): Promise<number> {
+export interface PushResult { devices: number; sent: number; errors: string[] }
+
+/**
+ * A notification on every device this account registered (users/{uid}/data/fcm), shown by the app's service worker
+ * (public/push-sw.js) even when HorCare is closed.
+ *
+ * Web Push needs an absolute https link, and is sent urgent with a day to live: phones in power-saving mode hold back
+ * normal-priority pushes, and a phone that is off for a while still gets the alert when it comes back. Tokens FCM says
+ * are gone are removed; anything else that fails is logged with its reason, never silently counted as sent.
+ */
+export async function pushToDevices(uid: string, item: Pick<InboxItem, 'id' | 'title' | 'body' | 'url' | 'type'>): Promise<PushResult> {
     const ref = db.doc(`users/${uid}/data/fcm`);
     const tokensMap = ((await ref.get()).data()?.tokens ?? {}) as Record<string, { token?: string }>;
     const entries = Object.entries(tokensMap).filter(([, v]) => !!v?.token);
-    if (entries.length === 0) return 0;
+    if (entries.length === 0) return { devices: 0, sent: 0, errors: [] };
+    const link = /^https?:\/\//.test(item.url) ? item.url : `${appBaseUrl()}${item.url.startsWith('/') ? '' : '/'}${item.url}`;
     const response = await admin.messaging().sendEachForMulticast({
         tokens: entries.map(([, v]) => v.token!),
         notification: { title: item.title, body: item.body },
-        data: { url: item.url, type: item.type, id: item.id },
+        data: { url: item.url, type: item.type, id: item.id, title: item.title, body: item.body },
         webpush: {
+            headers: { Urgency: 'high', TTL: String(24 * 3600) },
             notification: {
                 icon: '/logo-icon.png', badge: '/logo-icon.png', lang: 'th', tag: item.id,
                 vibrate: [200, 100, 200], requireInteraction: false, data: { url: item.url },
             },
-            fcmOptions: { link: item.url },
+            fcmOptions: { link },
         },
     });
     const stale: Record<string, FirebaseFirestore.FieldValue> = {};
+    const errors: string[] = [];
     response.responses.forEach((r, i) => {
-        const code = r.error?.code;
-        if (!r.success && (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token')) {
+        if (r.success) return;
+        const code = r.error?.code ?? 'unknown';
+        if (code === 'messaging/registration-token-not-registered' || code === 'messaging/invalid-registration-token') {
             stale[`tokens.${entries[i][0]}`] = admin.firestore.FieldValue.delete();
+        } else {
+            errors.push(`${code}: ${r.error?.message ?? ''}`.slice(0, 200));
         }
     });
+    if (errors.length) console.error(`[alerts] push to ${uid}: ${errors.length} failed —`, errors[0]);
     if (Object.keys(stale).length > 0) await ref.update(stale).catch(() => undefined);
-    return response.successCount;
+    return { devices: entries.length - Object.keys(stale).length, sent: response.successCount, errors };
 }
 
 /** Now and then, drop a person's old inbox entries so the inbox stays a recent list, not an archive. */
@@ -117,7 +134,11 @@ export async function raiseAlert(input: AlertInput): Promise<{ recipients: numbe
                 await db.doc(`users/${uid}/inbox/${item.id}`).set(item);
                 recipients++;
                 told.push(uid);
-                if (wantsPush(prefs)) pushed += await pushToDevices(uid, item).catch(() => 0);
+                if (wantsPush(prefs)) {
+                    pushed += await pushToDevices(uid, item)
+                        .then(r => r.sent)
+                        .catch(err => { console.error(`[alerts] push to ${uid} failed:`, (err as Error).message); return 0; });
+                }
                 if (Math.random() < 0.05) await pruneInbox(uid).catch(() => undefined);
             } catch (err) {
                 console.error(`[alerts] ${input.type} → ${uid} failed:`, (err as Error).message);
@@ -249,6 +270,20 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             tokens: { [key]: { token, updated_at: new Date().toISOString(), ua: text(body.ua, 100) } },
         }, { merge: true });
         res.status(200).json({ ok: true });
+        return;
+    }
+
+    // "ส่งการแจ้งเตือนทดสอบ" in the bell: a real push to this account's own devices, and what came of it
+    if (body.action === 'test_push') {
+        try {
+            const r = await pushToDevices(caller.uid, {
+                id: `test-${Date.now()}`, type: 'chat', url: '/',
+                title: '🔔 ทดสอบการแจ้งเตือน HorCare', body: 'ถ้าเห็นข้อความนี้ เครื่องนี้จะได้รับแจ้งเตือนแม้ปิดแอป',
+            });
+            res.status(200).json(r);
+        } catch (err) {
+            res.status(502).json({ error: 'push_failed', message: (err as Error).message });
+        }
         return;
     }
 

@@ -287,7 +287,7 @@ function App() {
   const { permission: notifPermission, requestPermission: requestNotifPermission } = usePushNotification();
 
   // FCM push notification token — registers silently when permission is already granted, and at once when it is given
-  useFCMToken(user?.uid ?? null, notifPermission);
+  const { status: pushStatus } = useFCMToken(user?.uid ?? null, notifPermission);
   const [dismissedNotifBanner, setDismissedNotifBanner] = useState(() => {
     return sessionStorage.getItem('horcare_dismiss_notif_banner') === 'true';
   });
@@ -757,9 +757,9 @@ function App() {
     slip: 'payment', maintenance_new: 'maintenance', maintenance_status: 'job_status', cleaning_new: 'cleaning', cleaning_status: 'job_status',
   };
   const toastMuted = (kind: ToastKind) => !wantsAlert(inbox.prefs, TOAST_ALERT[kind]);
-  // …and already cover those kinds for the property on screen, so the inbox pop-up skips them there
-  const coveredByDataToasts = (i: InboxItem) => i.building_id === effectiveBuildingId
-    && (i.type === 'payment' || i.type === 'maintenance' || i.type === 'cleaning' || (i.type === 'job_status' && i.kind === 'cleaning'));
+  // …and already cover status changes of housekeeping jobs on the property on screen, so the inbox pop-up skips those
+  // there. New repairs, housekeeping requests and slips always come through the inbox (the server raises them).
+  const coveredByDataToasts = (i: InboxItem) => i.building_id === effectiveBuildingId && i.type === 'job_status' && i.kind === 'cleaning';
 
   // Sidebar: red badge count per view (paid features only), grouped into categories.
   const badgeOf = (id: string): number => {
@@ -1102,12 +1102,9 @@ function App() {
     <div className="app-container">
       {profileSheet}
       <SlipNotificationToast
-        bills={bills}
-        fines={fines}
         maintenanceRequests={_maintenanceReqs}
         cleaningRequests={cleaningRequests}
         buildingId={effectiveBuildingId}
-        onGoToPayments={() => handleNavClick('payments')}
         onGoToMaintenance={() => handleNavClick('maintenance')}
         onGoToCleaning={() => handleNavClick('cleaning')}
         muted={toastMuted}
@@ -1160,7 +1157,7 @@ function App() {
         <div className="mobile-header-end">
           {user && !maidSession && (
             <NotificationBell inbox={inbox} permissions={staffPermissions} onOpen={openAlert}
-              pushPermission={notifPermission} onEnablePush={() => void requestNotifPermission()} />
+              pushPermission={notifPermission} pushStatus={pushStatus} onEnablePush={() => void requestNotifPermission()} />
           )}
           {navDepth > 0 ? (
             <button type="button" className="mobile-back-btn" onClick={() => window.history.back()} aria-label="ย้อนกลับ">
@@ -1176,7 +1173,7 @@ function App() {
       <div className="notif-desktop">
         {user && !maidSession && (
           <NotificationBell inbox={inbox} permissions={staffPermissions} onOpen={openAlert}
-            pushPermission={notifPermission} onEnablePush={() => void requestNotifPermission()} />
+            pushPermission={notifPermission} pushStatus={pushStatus} onEnablePush={() => void requestNotifPermission()} />
         )}
         <InboxToasts inbox={inbox} onOpen={openAlert} skip={coveredByDataToasts} />
       </div>

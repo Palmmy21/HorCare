@@ -70,6 +70,8 @@ export default defineConfig(({ mode, command }) => {
         // Precache only JS, CSS, HTML, SVG — skip large PNGs
         globPatterns: ['**/*.{js,css,html,svg,ico,woff2}'],
         cleanupOutdatedCaches: true,
+        // notifications while the app is closed: handled by this same worker (public/push-sw.js), not a second one
+        importScripts: ['/push-sw.js'],
         // A room QR must reach the server even on a phone that has the app installed, or it opens the app instead of LINE.
         navigateFallbackDenylist: [/^\/r\//],
         skipWaiting: true,

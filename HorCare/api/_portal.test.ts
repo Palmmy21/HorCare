@@ -103,6 +103,11 @@ describe('tenant writes', () => {
         const ok = await call({ action: 'maintenance_create', portal, category: 'ac', urgency: 'urgent', description: 'แอร์ไม่เย็น', photo: PNG, room_id: 'r2' });
         expect(ok.statusCode).toBe(200);
         expect(read(`${B}/maintenance/${ok.body.id}`)).toMatchObject({ room_id: 'r1', room_number: '101', status: 'open', photo_url: PNG });
+        // the owner hears about it at once: an inbox entry the app is listening to (and a push to their devices)
+        const alerts = listPaths(`users/${OWNER}/inbox/`).map(p => read(p)!);
+        expect(alerts).toHaveLength(1);
+        expect(alerts[0]).toMatchObject({ type: 'maintenance', building_id: BLD, url: '/?view=operations&tab=maintenance' });
+        expect(alerts[0].title).toContain('101');
     });
 
     it('cleaning_create files under this room and caps open requests', async () => {
