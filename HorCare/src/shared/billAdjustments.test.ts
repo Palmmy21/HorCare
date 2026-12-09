@@ -33,7 +33,7 @@ describe('bill adjustments', () => {
 
 describe('recalculating a bill keeps its hand-added charges', () => {
   it('next month opening readings change, its extra charge stays in the total', async () => {
-    const { nextBillPatch } = await import('../hooks/useFirestore');
+    const { nextBillPatch } = await import('../utils/nextBillPatch');
     const config = { building_type: 'dormitory', electricity_rate: 8, water_config: { type: 'normal', unit_rate: 20 }, room_rent: 3000 } as const;
     const room = { id: 'r1', room_number: '101', room_type: 'dormitory', current_meter_elec: 0, current_meter_water: 0, is_active: true, rent_amount: 3000, rent_type: 'monthly' } as const;
     const bill = { curr_elec: 100, curr_water: 10 } as never;

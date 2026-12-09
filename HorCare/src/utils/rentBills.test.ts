@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rentOnlyAmounts } from './calculations';
-import { nextBillPatch } from '../hooks/useFirestore';
+import { nextBillPatch } from './nextBillPatch';
 
 const fees = [
   { id: 'clean', name: 'ค่าขยะ', amount: 100, is_active: true, created_at: '' },
