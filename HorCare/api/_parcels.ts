@@ -129,7 +129,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // ── Staff actions ─────────────────────────────────────────────────────────────
     if (body.action === 'read_label') {
         // OCR of the shipping label: returns suggestions only, writes nothing.
-        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.create' });
+        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.create', plan: 'paid' });
         if (!ctx) return;
         if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
         // The plan belongs to the organization (owner), not the staff member calling.
@@ -157,7 +157,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (body.action === 'create') {
-        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.create' });
+        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.create', plan: 'paid' });
         if (!ctx) return;
         if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
 
@@ -239,7 +239,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     // a parcel saved without a room (or in the wrong one, before pickup) gets its room; the tenant is told then
     if (body.action === 'assign_room') {
-        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.update' });
+        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.update', plan: 'paid' });
         if (!ctx) return;
         if (typeof body.parcel_id !== 'string' || !body.parcel_id || typeof body.room_id !== 'string' || !body.room_id) { res.status(400).json({ error: 'invalid_input' }); return; }
         const b = base(ctx.ownerUid, buildingId);
@@ -264,7 +264,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (body.action === 'update_status' || body.action === 'renotify') {
-        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.update' });
+        const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'parcel.update', plan: 'paid' });
         if (!ctx) return;
         if (!body.parcel_id || typeof body.parcel_id !== 'string') { res.status(400).json({ error: 'parcel_id is required' }); return; }
         const b = base(ctx.ownerUid, buildingId);

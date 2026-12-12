@@ -29,7 +29,7 @@ beforeEach(() => {
     addAuthUser('desk', 'd@x.com', 'Desk');
     addAuthUser('tech', 't@x.com', 'Tech');
     addAuthUser('other-owner', 'oo@x.com');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(`${B}`, { id: BLD });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Dorm A' } });
     seed(`${B}/rooms/r101`, { room_number: '101', is_active: true });
@@ -271,7 +271,10 @@ describe('read_label (shipping-label OCR)', () => {
     });
 
     it('is Plus/Pro only, needs parcel.create, and validates the image', async () => {
-        expect((await label(OWNER)).statusCode).toBe(403); // free plan
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        expect((await label(OWNER)).statusCode).toBe(402); // free plan: parcels are a paid-plan feature
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_small' });
+        expect((await label(OWNER)).statusCode).toBe(403); // Start: parcels yes, the AI label reader no
         seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_medium' });
         member('tech', 'technician');
         expect((await label('tech')).statusCode).toBe(403);

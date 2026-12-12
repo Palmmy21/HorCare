@@ -20,7 +20,7 @@ beforeEach(() => {
     addAuthUser('mgr', 'mgr@x.com', 'Manager');
     addAuthUser('desk', 'desk@x.com', 'Desk');
     addAuthUser('intruder', 'intruder@x.com');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(`users/${OWNER}/buildings/bld-A`, { id: 'bld-A' });
     seed(`users/other-owner/buildings/bld-X`, { id: 'bld-X' });
     seed(`users/${OWNER}/members/mgr`, {
@@ -30,6 +30,14 @@ beforeEach(() => {
 });
 
 describe('/api/members', () => {
+    it('on the free plan a member cannot be added (402), but the list still opens', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        const res = await call(OWNER, { action: 'add', phone: '0812345678', role: 'front_desk', property_ids: ['*'] });
+        expect(res.statusCode).toBe(402);
+        expect((res.body as { error?: string }).error).toBe('plan_required');
+        expect((await call(OWNER, { action: 'list' })).statusCode).toBe(200);
+    });
+
     it('adds a member by the phone number on their profile, in any common format, and refuses unknown or shared numbers', async () => {
         seed('users/desk', { uid: 'desk', phone: '0812345678' });
         seed('users/mgr', { uid: 'mgr', phone: '081-999-0000' });

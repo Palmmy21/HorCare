@@ -30,7 +30,7 @@ beforeEach(() => {
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     addAuthUser('other', 'x@x.com', 'Other owner');
     addAuthUser('tech', 't@x.com', 'Tech');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed('users/other', { uid: 'other' });
     seed('users/other/buildings/bo', { id: 'bo' });

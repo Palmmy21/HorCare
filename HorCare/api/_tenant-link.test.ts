@@ -18,7 +18,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
     resetFake();
     for (const [u, n] of [[OWNER, 'Owner'], ['mgr', 'Mgr'], ['desk', 'Desk'], ['other-owner', 'Other']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`users/${OWNER}/buildings/bld-B`, { id: 'bld-B' });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Dorm A', due_day: 5 } });

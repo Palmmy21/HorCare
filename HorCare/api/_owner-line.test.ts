@@ -28,7 +28,7 @@ beforeEach(() => {
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     addAuthUser('acct', 'a@x.com', 'Accountant');
     addAuthUser('desk', 'd@x.com', 'Desk');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_business' });
     for (const [b, name] of [['bA', 'หอ A'], ['bB', 'หอ B']]) {
         seed(`users/${OWNER}/buildings/${b}`, { id: b });
         seed(`users/${OWNER}/buildings/${b}/data/config`, { bill_customization: { dorm_name: name } });
@@ -62,6 +62,15 @@ describe('owner LINE commands', () => {
         expect(replyText(await handleOwnerCommand(LINE_U, '#ค้าง'))).toContain('• 102');
         expect(replyText(await handleOwnerCommand(LINE_U, '#ห้องว่าง'))).toContain('ว่าง 1 ห้อง\n102');
         expect(await handleOwnerCommand(LINE_U, 'สวัสดี')).toBeNull();
+    });
+
+    it('below Business, figures cover the first property only, with a note', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
+        await link(OWNER);
+        const sum = replyText(await handleOwnerCommand(LINE_U, '#ยอด'));
+        expect(sum).toContain('หอ A');
+        expect(sum).not.toContain('หอ B');
+        expect(sum).toContain('HorCare Business');
     });
 
     it('a code works once and only within 15 minutes', async () => {

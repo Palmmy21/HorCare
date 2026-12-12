@@ -110,7 +110,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const cfg = (await db.doc(`users/${owner}/buildings/${buildingId}/data/config`).get()).data();
         if (cfg?.building_type !== 'market') { res.status(404).json({ error: 'not_found' }); return; }
     } else {
-        staff = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: STAFF_PERM[action as keyof typeof STAFF_PERM] });
+        staff = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: STAFF_PERM[action as keyof typeof STAFF_PERM], plan: 'paid' });
         if (!staff) return;
         if (!(await buildingExists(staff.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
         owner = staff.ownerUid;

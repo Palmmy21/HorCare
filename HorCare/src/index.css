@@ -6944,3 +6944,10 @@ html.dark .pt-option.is-on .pt-check { color: var(--color-white); }
 .plan-lock-note { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); padding: var(--space-3); border: 1px solid #F7D9B5; border-radius: var(--radius-md); background: #FFF7ED; color: #7C3A0A; font-size: 0.875rem; }
 .plan-lock-note-icon { flex: none; }
 .plan-lock-note-text { flex: 1 1 220px; min-width: 0; }
+
+/* free-plan upgrade nudges (components/Common/UpgradeNudge.tsx) */
+.upgrade-nudge { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid #E9D5FF; border-radius: var(--radius-md); background: #FAF5FF; color: #4C1D95; font-size: 0.875rem; }
+.upgrade-nudge-icon { flex: none; color: #7C3AED; }
+.upgrade-nudge-text { flex: 1 1 240px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.upgrade-nudge-close { flex: none; display: inline-flex; padding: 4px; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; cursor: pointer; }
+.upgrade-nudge-close:hover { background: rgba(124, 58, 237, 0.1); }

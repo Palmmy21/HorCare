@@ -34,7 +34,7 @@ beforeEach(() => {
     sb.reset();
     configured = true;
     for (const uid of [OWNER, 'acct', 'collector', 'stranger']) addAuthUser(uid, `${uid}@x.com`, uid);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { building_type: 'market', bill_customization: { dorm_name: 'ตลาดทดสอบ' } });
     seed(`users/${OWNER}/members/acct`, { uid: 'acct', role: 'finance', permissions: permissionsForRole('finance'), property_ids: ['*'], status: 'active', display_name: 'บัญชี' });

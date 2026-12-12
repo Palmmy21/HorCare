@@ -3,10 +3,13 @@ import { auth } from '../firebase/config';
 export class ApiError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message?: string) {
+  /** the whole JSON answer, for details beside the code (e.g. duplicates, the plan's limit) */
+  data: Record<string, unknown>;
+  constructor(status: number, code: string, message?: string, data: Record<string, unknown> = {}) {
     super(message || code);
     this.status = status;
     this.code = code;
+    this.data = data;
   }
 }
 
@@ -28,7 +31,7 @@ export async function apiPost<T = unknown>(route: string, body: unknown): Promis
   if (!res.ok) {
     // Non-JSON failures (Vercel crash page, dev-proxy error) carry the only clue in the body text, e.g. FUNCTION_INVOCATION_FAILED.
     const hint = raw && !data.error ? ` — ${raw.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)}` : '';
-    throw new ApiError(res.status, data.error ?? 'request_failed', data.message ?? `เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ${res.status})${hint}`);
+    throw new ApiError(res.status, data.error ?? 'request_failed', data.message ?? `เซิร์ฟเวอร์ตอบกลับผิดพลาด (HTTP ${res.status})${hint}`, data as Record<string, unknown>);
   }
   return data as T;
 }

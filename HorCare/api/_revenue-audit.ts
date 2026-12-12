@@ -235,7 +235,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     // a month that has not started has nothing to audit
     if (body.month > todayTh().slice(0, 7)) { res.status(400).json({ error: 'future_month' }); return; }
 
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'finance.read' });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'finance.read', plan: 'paid' });
     if (!ctx) return;
     if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
 

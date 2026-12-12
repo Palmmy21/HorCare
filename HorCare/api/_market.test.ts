@@ -18,7 +18,7 @@ const d = (n: number) => addDays(today, n);
 beforeEach(() => {
     resetFake();
     for (const [u, n] of [[OWNER, 'Owner'], ['mkt', 'Market'], ['fin', 'Fin'], ['shop', 'Shop'], ['stranger', 'S']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { building_type: 'market', bill_customization: { dorm_name: 'ตลาดทดสอบ' } });
     seed(`${B}/rooms/s1`, { id: 's1', room_number: 'A01' });

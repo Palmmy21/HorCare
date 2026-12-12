@@ -105,7 +105,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (action === 'summary') { await summary(req, res, body.token); return; }
     if (!action || !(action in PERMISSION)) { res.status(400).json({ error: 'unknown_action' }); return; }
     const buildingId = typeof body.building_id === 'string' ? body.building_id : '';
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: PERMISSION[action] });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: PERMISSION[action], plan: 'paid' });
     if (!ctx) return;
     if (!buildingId || !(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
     const o = ctx.ownerUid;

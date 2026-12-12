@@ -44,7 +44,7 @@ beforeEach(() => {
     process.env.LINE_CHANNEL_ACCESS_TOKEN = 'shared-token';
     for (const uid of [OWNER, OTHER]) {
         addAuthUser(uid, `${uid}@x.com`, uid);
-        seed(`users/${uid}`, { uid });
+        seed(`users/${uid}`, { uid, license: 'monthly_large' }); // your own OA is a paid-plan feature
         seed(`users/${uid}/buildings/${BLD}`, { id: BLD });
         seed(`users/${uid}/buildings/${BLD}/rooms/r1`, { room_number: '101', is_active: true });
     }
@@ -106,6 +106,15 @@ describe('credentials', () => {
 });
 
 describe('connecting', () => {
+    it('on the free plan connecting is refused (402) while status and disconnect stay open', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        const res = await connect();
+        expect(res.statusCode).toBe(402);
+        expect(res.body.error).toBe('plan_required');
+        expect((await call(OWNER, { action: 'status' })).statusCode).toBe(200);
+        expect((await call(OWNER, { action: 'disconnect' })).statusCode).toBe(200);
+    });
+
     it('saves the OA, points its webhook here, and says when Use webhook is still off', async () => {
         const res = await connect();
         expect(res.body).toMatchObject({ connected: true, oa_id: '@teama', webhook_active: false });

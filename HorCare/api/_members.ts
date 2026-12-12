@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin, db } from './_firebase.js';
 import { authorize } from './_rbac.js';
+import { requirePlan } from './_plan-gate.js';
 import { writeAudit } from './_audit.js';
 import { cleanPhone } from '../src/shared/leasing.js';
 import { rateLimit, rateLimitBy } from './_abuse-guard.js';
@@ -99,6 +100,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const ctx = await authorize(req, res, { ownerUid: body.owner_uid, permission: 'member.manage' });
     if (!ctx) return;
     const ownerUid = ctx.ownerUid;
+
+    // adding someone to the team is a paid-plan feature; listing, changing and removing stay open, so an owner whose
+    // plan ended can still tidy the team up
+    if ((action === 'create_account' || action === 'add') && !(await requirePlan(res, ownerUid, 'paid'))) return;
 
     if (action === 'create_account' || action === 'reset_password') {
         try {

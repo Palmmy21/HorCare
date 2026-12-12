@@ -49,6 +49,18 @@ describe('branch summary', () => {
         expect(aggregateCalls.length).toBeGreaterThanOrEqual(4);
     });
 
+    it('combined totals over several branches are for Business; one branch or Business is not locked', async () => {
+        seedBranch('bld-one');
+        expect((await call({ action: 'summary', owner_uid: OWNER })).body.combinedLocked).toBe(false);
+        seedBranch('bld-two');
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
+        const pro = await call({ action: 'summary', owner_uid: OWNER });
+        expect(pro.body.combinedLocked).toBe(true);
+        expect(pro.body.branches).toHaveLength(2); // each branch's own figures stay
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_business' });
+        expect((await call({ action: 'summary', owner_uid: OWNER })).body.combinedLocked).toBe(false);
+    });
+
     it('keeps the figures for other server instances, so the next visit reads one document per branch', async () => {
         seedBranch('bld-keep');
         await call({ action: 'summary', owner_uid: OWNER });

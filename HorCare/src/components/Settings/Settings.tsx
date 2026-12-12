@@ -47,6 +47,7 @@ import LineOaCard from './LineOaCard';
 import OwnerLineSection from './OwnerLineSection';
 import LineGroupSection from './LineGroupSection';
 import PosLineCard from '../PosCare/PosLineCard';
+import PlanLockNote from '../Common/PlanLockNote';
 import { toast } from 'react-hot-toast';
 import horcareLogo from '../../assets/horcare_logo.png';
 import ContractTemplatesSettingsSection from './ContractTemplatesSettingsSection';
@@ -1552,11 +1553,26 @@ export default function Settings(props: SettingsProps) {
             {/* Integrations Tab */}
             {activeTab === 'integrations' && (
                 <>
-            {uid && <LineOaCard ownerUid={uid} buildingId={buildingId} />}
-            <ListingSettingsSection config={config} ownerUid={uid} buildingId={buildingId} />
+            {uid && !isPaid && (
+                <div className="settings-section">
+                    <h3 className="settings-title"><MessageCircle size={20} color="#06C755" /> LINE OA ของคุณเอง</h3>
+                    <PlanLockNote onUpgrade={onUpgrade}>
+                        การเชื่อม LINE OA ของหอเอง (ส่งบิลในนามหอ เมนูด้านล่างแชท และ LIFF) ใช้ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้
+                    </PlanLockNote>
+                </div>
+            )}
+            {/* a free account that connected one while it was paid still sees it here, to check it or disconnect it */}
+            {uid && <LineOaCard ownerUid={uid} buildingId={buildingId} hideUnconnected={!isPaid} />}
+            <ListingSettingsSection config={config} ownerUid={uid} buildingId={buildingId} locked={!isPaid} onUpgrade={onUpgrade} />
             <OwnerLineSection ownerUid={uid} canSendLine={isPaid} onUpgrade={onUpgrade} />
             <LineGroupSection ownerUid={uid} canSendLine={isPaid} onUpgrade={onUpgrade} />
-            {uid && <div className="settings-section"><PosLineCard ownerUid={uid} /></div>}
+            {uid && isPaid && <div className="settings-section"><PosLineCard ownerUid={uid} /></div>}
+            {uid && !isPaid && (
+                <div className="settings-section">
+                    <h3 className="settings-title"><Store size={20} color="#0A6CC2" /> POS Care ทาง LINE</h3>
+                    <PlanLockNote onUpgrade={onUpgrade}>คนเก็บเงินหน้างานเปิดหน้าเก็บเงินจาก LINE ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้</PlanLockNote>
+                </div>
+            )}
 
             {/* LINE Integration */}
             <div className="settings-section" style={{ position: 'relative' }}>

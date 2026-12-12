@@ -11,6 +11,8 @@
  * The slug → property index (listing_slugs/{slug}) is server-only (Firestore rules deny clients).
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { effectiveLicense } from '../src/shared/trial.js';
+import { isPaidPlan } from '../src/shared/plans.js';
 import { randomBytes } from 'node:crypto';
 import { db } from './_firebase.js';
 import { authorize, buildingExists } from './_rbac.js';
@@ -46,6 +48,8 @@ async function resolveSlug(slug: unknown): Promise<{ owner: string; buildingId: 
     if (!listing?.enabled || listing.slug !== slug) return null;
     const owner = (await db.doc(`users/${idx.owner_uid}`).get()).data();
     if (owner?.status === 'banned') return null;
+    // the page is a paid-plan feature: it goes offline when the owner's plan ends (and back when it is renewed)
+    if (!isPaidPlan(effectiveLicense(owner))) return null;
     return { owner: idx.owner_uid, buildingId: idx.building_id, cfg: cfg as Record<string, unknown> };
 }
 
@@ -184,7 +188,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
 
         if (action === 'publish') {
-            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'leasing.manage' });
+            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'leasing.manage', plan: 'paid' });
             if (!ctx) return;
             const buildingId = String(body.building_id);
             if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }

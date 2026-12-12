@@ -22,7 +22,7 @@ const LINE_B = 'U' + 'b'.repeat(32);
 beforeEach(() => {
     resetFake(); pushed.length = 0;
     for (const [u, n] of [[OWNER, 'Owner'], ['desk', 'Desk'], ['tech', 'Tech'], ['other', 'Other']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     for (const b of [B1, B2]) { seed(`users/${OWNER}/buildings/${b}`, { id: b }); seed(`users/${OWNER}/buildings/${b}/data/config`, { bill_customization: { dorm_name: `หอ ${b}` } }); }
     for (const [uid, role] of [['desk', 'front_desk'], ['tech', 'technician']] as const)
         seed(`users/${OWNER}/members/${uid}`, { uid, role, permissions: permissionsForRole(role), property_ids: ['*'], status: 'active' });

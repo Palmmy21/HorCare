@@ -217,7 +217,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     // everything else is about the signed-in account itself
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, permission: 'room.read' });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, permission: 'room.read', plan: 'paid' });
     if (!ctx) return;
     const owner = ctx.ownerUid;
 

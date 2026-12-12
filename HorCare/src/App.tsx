@@ -77,6 +77,7 @@ const LeasingPage = lazy(() => import('./components/Leasing/LeasingPage'));
 const CollectionsPage = lazy(() => import('./components/Collections/CollectionsPage'));
 const MessagesPage    = lazy(() => import('./components/Messages/MessagesPage'));
 
+import UpgradeNudge from './components/Common/UpgradeNudge';
 const PricingPage     = lazy(() => import('./components/Pricing/PricingPage'));
 const AdminDashboard  = lazy(() => import('./components/Admin/AdminDashboard'));
 const FeatureLockedModal = lazy(() => import('./components/FeatureLockedModal'));
@@ -470,7 +471,20 @@ function App() {
 
   const handleAddBuildingSubmit = async (name: string, initialConfig: Partial<DormConfig>) => {
     if (isStaff) return; // only the owner creates buildings
-    const b = await addBuilding(name, initialConfig);
+    let b: Awaited<ReturnType<typeof addBuilding>>;
+    try {
+      b = await addBuilding(name, initialConfig);
+    } catch (err) {
+      // the plan's branch limit (api/_inventory.ts) comes back with a message to show: then the plans page
+      toast.error((err as Error).message || 'เพิ่มสาขาไม่สำเร็จ');
+      if ((err as { code?: string }).code === 'building_limit') {
+        setIsAddBuildingModalOpen(false);
+        // from the branch picker the plans page needs a branch to open in
+        if (activeBuildingId) setHasSelectedBranch(true);
+        setCurrentView('pricing');
+      }
+      return;
+    }
     if (b) {
       handleSwitchBuilding(b.id);
       setHasSelectedBranch(true);
@@ -689,11 +703,13 @@ function App() {
     setCurrentView(firstOpenView(allowedNavItems.map(i => i.id), staffPermissions) as ViewMode);
   }
 
-  // Start+ features (paid plans or active 30-day Pro trial).
-  // Core monthly operations (rooms, tenants, meters, bills, bank/PromptPay setup & recording payments) remain open on Free.
+  // Paid-plan features (any paid plan, or the 30-day HorCare Pro trial). The API refuses the same (api/_plan-gate.ts).
+  // Core monthly operations (rooms, tenants, meters, bills, stall collection, bank/PromptPay setup & recording
+  // payments) remain open on Free.
   const START_ONLY_VIEWS: ViewMode[] = [
     'maintenance', 'cleaning', 'operations', 'parcels', 'messages', 'announcements',
     'archives', 'accounting', 'ledger', 'leasing', 'security',
+    'floorplan', 'parking', 'invoices', 'currency', 'market',
   ];
 
   const VIEW_LABELS: Record<string, string> = {
@@ -710,6 +726,11 @@ function App() {
     ledger: 'สมุดบัญชี',
     leasing: 'สัญญา & ปล่อยเช่า',
     security: 'ความปลอดภัย',
+    floorplan: PLAN_LABELS[planKindOf(config?.building_type)].title,
+    parking: 'ที่จอดรถ',
+    invoices: 'รูปแบบใบแจ้งหนี้',
+    currency: 'สกุลเงินต่างประเทศ',
+    market: 'ตลาด & ตรวจยอด',
   };
 
   // This account's alerts, live (the bell, the pop-ups). A housekeeper session has none: housekeepers hear on LINE.
@@ -1060,6 +1081,7 @@ function App() {
           onSelect={enterBranch}
           canAddBuilding={canAddBuilding || (noBranches && !isStaff)}
           onAddBuilding={() => setIsAddBuildingModalOpen(true)}
+          onUpgrade={!isStaff && activeBuildingId ? () => { setHasSelectedBranch(true); setCurrentView('pricing'); } : undefined}
           isStaff={isStaff}
           userName={profile?.name || user.displayName || user.email?.split('@')[0] || 'User'}
           userEmail={user.email ?? undefined}
@@ -1090,12 +1112,24 @@ function App() {
     return <AppSkeleton />;
   }
 
-  // A screen opened by a link gets the same plan check the menu applies (corrected while rendering, like the guards above).
-  if (!maidSession && planProfile && !hasPaidSubscription && currentView === DEEP_LINK.view && START_ONLY_VIEWS.includes(currentView)) {
+  // A screen opened by a link, or left open when the plan or trial ended, gets the same plan check the menu applies
+  // (corrected while rendering, like the guards above).
+  if (!maidSession && planProfile && !hasPaidSubscription && START_ONLY_VIEWS.includes(currentView)) {
     setCurrentView('dashboard');
   }
   const lineEnabled = planProfile?.license ? canSendLine(planProfile.license) : true;
   const maxRooms = planProfile ? getMaxRooms(planProfile.license) : 5;
+  // Free owners see a short "Pro does this for you" card where it would help (components/Common/UpgradeNudge.tsx).
+  const showNudges = !maidSession && !isStaff && planProfile?.license === 'free' && !hasPaidSubscription;
+  const nudgeTrial = canStartTrial(profile);
+  const startProTrial = () => {
+    apiPost('trial', {})
+      .then(() => toast.success(`เริ่มทดลองใช้ HorCare Pro ฟรี ${TRIAL_DAYS} วันแล้ว ใช้ได้ทุกฟีเจอร์`))
+      .catch(() => setCurrentView('pricing'));
+  };
+  const nudgeProps = { canStartTrial: nudgeTrial, trialDays: TRIAL_DAYS, onStartTrial: startProTrial, onUpgrade: () => setCurrentView('pricing') };
+  const unpaidThisMonth = scopedMonthBills.filter(b => b.is_saved && b.payment_status !== 'paid' && b.payment_status !== 'pending').length;
+  const savedThisMonth = scopedMonthBills.filter(b => b.is_saved).length;
   const activeBuilding = buildings.find(b => b.id === activeBuildingId);
 
   return (
@@ -1517,6 +1551,16 @@ function App() {
             }}
           />
         )}
+        {currentView === 'dashboard' && showNudges && rooms.length >= Math.floor(maxRooms * 0.8) && (
+          <UpgradeNudge id="rooms" title={`ใช้ไปแล้ว ${rooms.length} จาก ${maxRooms} ห้องของแพ็กเกจฟรี`} {...nudgeProps}>
+            HorCare Pro ไม่จำกัดจำนวนห้อง และเปิดได้ถึง 3 สาขา
+          </UpgradeNudge>
+        )}
+        {currentView === 'dashboard' && showNudges && unpaidThisMonth > 0 && (
+          <UpgradeNudge id="overdue" title={`ยังค้างชำระ ${unpaidThisMonth} ห้องในเดือนนี้`} {...nudgeProps}>
+            HorCare Pro ส่งบิลและทวงค่าเช่าทาง LINE ให้อัตโนมัติ ผู้เช่าโอนแล้ว AI ตรวจสลิปให้ทันที
+          </UpgradeNudge>
+        )}
         {currentView === 'dashboard' && (
           <Dashboard
             config={config}
@@ -1658,6 +1702,11 @@ function App() {
           />
         )}
 
+        {currentView === 'summary' && showNudges && savedThisMonth > 0 && (
+          <UpgradeNudge id="send-bills" title={`ออกบิลแล้ว ${savedThisMonth} ห้อง — ส่งให้ผู้เช่าทีละห้องอยู่หรือเปล่า?`} {...nudgeProps}>
+            HorCare Pro ส่งบิลเข้า LINE ผู้เช่าทุกห้องในคลิกเดียว พร้อม QR โอนเงินและเตือนก่อนครบกำหนด
+          </UpgradeNudge>
+        )}
         {currentView === 'summary' && (
           <Summary
             bills={scopedBills}

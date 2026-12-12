@@ -126,13 +126,13 @@ describe('announcements', () => {
         expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].text).toContain('หอทดสอบ');
     });
 
-    it('on the free plan a LINE send is refused (402) and nothing is stored; posting in the app still works', async () => {
+    it('announcements are a paid-plan feature: on the free plan nothing is posted or sent (402)', async () => {
         seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
         const res = await create(OWNER, { send_line: true });
         expect(res.statusCode).toBe(402);
         expect(res.body.error).toBe('plan_required');
+        expect((await create(OWNER)).statusCode).toBe(402);
         expect(listPaths(`${B}/announcements/`)).toHaveLength(0);
-        expect((await create(OWNER)).statusCode).toBe(200);
         expect(fetchMock).not.toHaveBeenCalled();
     });
 

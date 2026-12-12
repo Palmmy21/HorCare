@@ -23,7 +23,7 @@ const month = todayTh().slice(0, 7);
 beforeEach(() => {
     resetFake(); sb.reset();
     for (const [u, n] of [[OWNER, 'Owner'], ['desk', 'Desk'], ['fin', 'Fin']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Condo A' } });
     seed(`${B}/rooms/r1`, { room_number: '820/63', is_active: true });

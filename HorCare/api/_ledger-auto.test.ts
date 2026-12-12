@@ -28,7 +28,7 @@ async function saveLedger(over: Partial<Ledger> = {}) {
 beforeEach(() => {
     resetFake();
     addAuthUser(OWNER, 'o@x.com', 'Owner');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(b1, { id: B1 });
     seed(`${b1}/rooms/r1`, { room_number: 'R1' });
     seed(`${b1}/rooms/r2`, { room_number: 'R2' });

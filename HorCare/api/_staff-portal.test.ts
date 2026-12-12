@@ -33,6 +33,7 @@ beforeEach(() => {
     seed(`${B}/staff/s9`, { name: 'เอ', phone: '0811112222', role: 'housekeeping', active: true, line_user_id: LINE });
     seed(`${A}/staff/s2`, { name: 'คนอื่น', phone: '0899999999', role: 'technician', active: true, line_user_id: OTHER_LINE });
     seed(`${A}/data/config`, { bill_customization: { dorm_name: 'หอ A' } });
+    for (const o of ['o1', 'o2']) seed(`users/${o}`, { uid: o, license: 'monthly_large' }); // work orders are a paid-plan feature
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'หอ B' } });
     seed(`${A}/work_orders/w1`, order('w1', 's1', 'assigned'));
     seed(`${A}/work_orders/w2`, order('w2', 's1', 'closed'));
@@ -52,7 +53,7 @@ describe('housekeeper sign-in from LINE (meter page)', () => {
     };
     beforeEach(() => {
         addAuthUser('o2', 'o2@x.com', 'Owner 2');
-        seed('users/o2', { uid: 'o2' });
+        seed('users/o2', { uid: 'o2', license: 'monthly_large' });
         seed('users/o2/buildings/bB', { id: 'bB' });
     });
 
@@ -203,7 +204,7 @@ describe('a new housekeeping request reaches the housekeepers', () => {
     });
 
     it('finishing a job tells the people who manage jobs', async () => {
-        seed('users/o2', { uid: 'o2' });
+        seed('users/o2', { uid: 'o2', license: 'monthly_large' });
         const token = tokenOf(await issuePortalLink(LINE));
         await call(portal, { action: 'cleaning_update', token, job: 'o2~bB~c1', status: 'completed', note: 'เรียบร้อย' });
         const inbox = listPaths('users/o2/inbox/').map(p => read(p)!);

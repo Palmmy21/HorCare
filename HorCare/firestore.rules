@@ -184,13 +184,16 @@ service cloud.firestore {
         // Any active member may list the organisation's buildings (names only — the app's building picker); a
         // housekeeper may read their own building.
         allow read: if (isOwner(userId) && isNotBanned()) || activeMember(userId) || isHousekeeper(userId, buildingId);
-        allow write: if isOwner(userId) && isNotBanned() && licenseActive(userId);
+        // New properties are made by the server (api/_inventory.ts), which checks the plan's branch limit.
+        allow create: if false;
+        allow update, delete: if isOwner(userId) && isNotBanned() && licenseActive(userId);
 
         // Staff may change a property's data only with the matching permission ON THAT PROPERTY (memberCan);
         // creating, renaming or deleting properties stays with the owner.
         match /rooms/{roomId} {
           allow read: if (isOwner(userId) && isNotBanned()) || memberOn(userId, buildingId) || isHousekeeper(userId, buildingId);
-          allow create: if ownerWrites(userId) || memberCan(userId, buildingId, 'room.create');
+          // New rooms are made by the server (api/_inventory.ts), which checks the plan's room limit.
+          allow create: if false;
           // meter recording may only move the room's current readings
           allow update: if ownerWrites(userId) || memberCan(userId, buildingId, 'room.update')
                         || ((memberCan(userId, buildingId, 'meter.record') || housekeeperWrites(userId, buildingId))
@@ -473,7 +476,9 @@ service cloud.firestore {
       // ── Legacy flat paths ──────────────────────────────────────────────
       match /rooms/{roomId} {
         allow read: if isOwner(userId) && isNotBanned();
-        allow write: if isOwner(userId) && isNotBanned() && licenseActive(userId);
+        // the old single-property layout: read once by the server's move (api/_inventory.ts); never added to
+        allow create: if false;
+        allow update, delete: if isOwner(userId) && isNotBanned() && licenseActive(userId);
       }
       match /bills/{billId} {
         allow read: if isOwner(userId) && isNotBanned();

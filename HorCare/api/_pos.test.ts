@@ -35,7 +35,7 @@ beforeEach(() => {
     process.env.LINE_POS_CHANNEL_SECRET = SECRET;
     process.env.LINE_POS_CHANNEL_ACCESS_TOKEN = 'pos-token';
     for (const uid of [OWNER, 'collector', 'acct', 'deskb']) addAuthUser(uid, `${uid}@x.com`, uid === 'collector' ? 'สมชาย' : uid);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(`users/${OWNER}/buildings/${MKT}`, { id: MKT });
     seed(`users/${OWNER}/buildings/${MKT}/data/config`, { building_type: 'market', bill_customization: { dorm_name: 'ตลาดเช้า' } });
     seed(`users/${OWNER}/buildings/${RESORT}`, { id: RESORT });

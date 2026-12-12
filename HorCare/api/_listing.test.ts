@@ -35,7 +35,7 @@ beforeEach(() => {
     resetFake(); sb.reset(); configured = true; pushes.length = 0;
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     addAuthUser('stranger', 's@x.com', 'S');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: 'bld-1' });
     seed(`${B}/data/config`, { building_type: 'dormitory', bill_customization: { dorm_name: 'หอสุขใจ', dorm_phone: '0812345678' } });
     seed(`${B}/rooms/r1`, { room_number: '101', is_active: true, rent_amount: 3500, deposit_amount: 7000, amenities: ['wifi'] });
@@ -73,6 +73,15 @@ describe('/api/listing', () => {
         expect(again.body.listing.slug).toBe(slug);
         expect((read(`${B}/data/config`) as { listing: { headline?: string } }).listing.headline).toBeUndefined();
         expect((await call({ action: 'view', slug })).body.rooms[0]).toMatchObject({ rent: null, deposit: null });
+    });
+
+    it('goes offline when the owner is back on the free plan, and publishing is refused', async () => {
+        const slug = (await publish()).body.listing.slug;
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        expect((await call({ action: 'view', slug })).statusCode).toBe(404);
+        expect((await publish()).statusCode).toBe(402);
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
+        expect((await call({ action: 'view', slug })).statusCode).toBe(200);
     });
 
     it('is not found when turned off, unknown, or malformed', async () => {

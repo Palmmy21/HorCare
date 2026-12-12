@@ -24,7 +24,7 @@ describe('plans', () => {
   it('Business has no property or room limit; Pro keeps 10 properties', () => {
     expect(getMaxBuildings('monthly_business')).toBe(Infinity);
     expect(getMaxRooms('yearly_business')).toBe(Infinity);
-    expect(getMaxBuildings('monthly_large')).toBe(10);
+    expect(getMaxBuildings('monthly_large')).toBe(3);
   });
 
   it('charges ฿679 a month or ฿5,000 a year, and the app shows what checkout charges', () => {

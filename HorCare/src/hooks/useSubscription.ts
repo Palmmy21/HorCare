@@ -1,18 +1,18 @@
 import type { PlanName, BillingCycle, LicenseType } from '../types';
-import { CHECKOUT_AMOUNTS, isPlusOrAbove as plusOrAbove, isProOrAbove, parsePlan } from '../shared/plans';
+import { CHECKOUT_AMOUNTS, FREE_MAX_ROOMS, isPlusOrAbove as plusOrAbove, isProOrAbove, maxBuildingsFor, maxRoomsFor, parsePlan } from '../shared/plans';
 
 /* ── Plan config ──────────────────────────────────────────
    Internal keys stay as small / medium / large (no Firestore migration needed).
    Display names: Start / Plus / Pro.
 ────────────────────────────────────────────────────────── */
 
-export const FREE_MAX_ROOMS = 250;
+export { FREE_MAX_ROOMS };
 
 export const PLAN_CONFIG = {
-    small:  { maxRooms: 50,       displayName: 'Start' },
-    medium: { maxRooms: 150,      displayName: 'Plus'  },
-    large:  { maxRooms: Infinity, displayName: 'Pro'   },
-    business: { maxRooms: Infinity, displayName: 'Business' },
+    small:  { displayName: 'Start' },
+    medium: { displayName: 'Plus'  },
+    large:  { displayName: 'Pro'   },
+    business: { displayName: 'Business' },
 } as const;
 
 /** Human-readable plan name from license key */
@@ -24,13 +24,9 @@ export function getPlanDisplayName(license: LicenseType): string {
     return PLAN_CONFIG[parsed.plan].displayName;
 }
 
-/** Max rooms allowed for a given license */
+/** Max rooms per property for a given license (shared/plans.ts is the source; the API checks the same) */
 export function getMaxRooms(license: LicenseType): number {
-    if (license === 'free') return FREE_MAX_ROOMS;
-    if (license === 'active') return Infinity;
-    const parsed = parseLicense(license);
-    if (!parsed) return 0;
-    return PLAN_CONFIG[parsed.plan].maxRooms;
+    return maxRoomsFor(license);
 }
 
 /** What checkout charges (shared/plans.ts is the source). */
@@ -64,16 +60,9 @@ export function canSendLine(license: LicenseType): boolean {
     return parseLicense(license) !== null;
 }
 
-/** Max buildings allowed for a given license */
+/** Max buildings for a given license (shared/plans.ts is the source; the API checks the same) */
 export function getMaxBuildings(license: LicenseType): number {
-    if (license === 'free') return 1;
-    if (license === 'active') return Infinity;
-    const parsed = parseLicense(license);
-    if (!parsed) return 1;
-    if (parsed.plan === 'small')  return 1;
-    if (parsed.plan === 'medium') return 5;
-    if (parsed.plan === 'business') return Infinity;
-    return 10; // large = Pro
+    return maxBuildingsFor(license);
 }
 
 /** Whether this license is the Pro (large) tier or above */

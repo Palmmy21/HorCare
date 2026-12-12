@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Megaphone, Copy, ExternalLink, Phone, Loader2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
+import PlanLockNote from '../Common/PlanLockNote';
 import { collection, limit, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import { apiPost } from '../../utils/api';
@@ -18,7 +19,11 @@ const ERR: Record<string, string> = {
 };
 
 /** Settings → การเชื่อมต่อ: the public vacancy page and the viewing requests it brings in. */
-export default function ListingSettingsSection({ config, ownerUid, buildingId }: { config: DormConfig; ownerUid?: string; buildingId?: string }) {
+export default function ListingSettingsSection({ config, ownerUid, buildingId, locked = false, onUpgrade }: {
+    config: DormConfig; ownerUid?: string; buildingId?: string;
+    /** the free plan: the page is a paid-plan feature (api/_listing.ts refuses publishing and takes the page offline) */
+    locked?: boolean; onUpgrade?: () => void;
+}) {
     const saved = config.listing;
     const [form, setForm] = useState(() => formOf(saved));
     const [savedFor, setSavedFor] = useState(saved);
@@ -69,6 +74,12 @@ export default function ListingSettingsSection({ config, ownerUid, buildingId }:
                 หน้าเว็บสาธารณะแสดงห้องที่ว่างตอนนี้ (คำนวณจากสัญญาจริง) พร้อมราคาและสิ่งอำนวยความสะดวก
                 คนที่สนใจกดขอนัดดูห้องได้เลย คำขอจะเข้ามาที่นี่และในหน้าปล่อยเช่า ไม่มีข้อมูลผู้เช่าแสดงบนหน้านี้
             </p>
+
+            {locked ? (
+                <PlanLockNote onUpgrade={onUpgrade}>
+                    หน้าประกาศห้องว่างใช้ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้{saved?.enabled ? ' หน้าที่เคยเปิดไว้จะปิดชั่วคราวจนกว่าจะต่ออายุแพ็กเกจ' : ''}
+                </PlanLockNote>
+            ) : <>
 
             {link && saved?.enabled && (
                 <div className="listing-link">
@@ -144,6 +155,7 @@ export default function ListingSettingsSection({ config, ownerUid, buildingId }:
                     </ul>
                 </div>
             )}
+            </>}
         </div>
     );
 }

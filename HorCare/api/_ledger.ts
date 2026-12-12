@@ -134,7 +134,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
     let ctx: AuthContext | null = null;
     for (const bld of properties) {
-        ctx = await authorize(req, res, { ownerUid: owner, buildingId: bld, permission: PERMISSION[action] });
+        ctx = await authorize(req, res, { ownerUid: owner, buildingId: bld, permission: PERMISSION[action], plan: 'paid' });
         if (!ctx) return;
         if (!(await buildingExists(owner, bld))) { res.status(404).json({ error: 'property_not_found' }); return; }
     }

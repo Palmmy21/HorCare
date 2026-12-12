@@ -13,6 +13,7 @@ import {
   type BranchSummary,
 } from '../../shared/branchSummary';
 import { useBranchSummary } from '../../hooks/useBranchSummary';
+import PlanLockNote from '../Common/PlanLockNote';
 import './BranchSelector.css';
 
 export type BranchTarget = 'overdue' | 'repairs';
@@ -26,6 +27,8 @@ interface BranchSelectorProps {
   onSelect: (id: string, target?: BranchTarget) => void;
   canAddBuilding: boolean;
   onAddBuilding: () => void;
+  /** Opens the plans page (owners only). */
+  onUpgrade?: () => void;
   isStaff: boolean;
   userName: string;
   userEmail?: string;
@@ -76,8 +79,15 @@ export default function BranchSelector(props: BranchSelectorProps) {
         </div>
         {props.workspaceSwitcher}
 
-        {/* FR-05 */}
-        {(loading || buildings.length > 0) && (
+        {/* FR-05 — combined totals across several branches are a Business feature (the server says when they are locked) */}
+        {summary.combinedLocked && (
+          <div className="bs-totals-locked">
+            <PlanLockNote onUpgrade={props.onUpgrade}>
+              <strong>สรุปรวมทุกสาขาในหน้าเดียว</strong> ใช้ได้ในแพ็กเกจ HorCare Business — ตัวเลขของแต่ละสาขายังดูได้ที่การ์ดด้านล่าง
+            </PlanLockNote>
+          </div>
+        )}
+        {(loading || buildings.length > 0) && !summary.combinedLocked && (
           <section className="bs-totals" aria-label="สรุปรวมทุกสาขา">
             {/* money only for those allowed to see it (the server sends none otherwise) */}
             {summary.canSeeFinance || (!isStaff && !figuresReady) ? (

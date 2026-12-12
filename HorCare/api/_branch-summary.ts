@@ -18,6 +18,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db, admin } from './_firebase.js';
 import { authorize, buildingExists } from './_rbac.js';
+import { ownerHasPlan } from './_plan-gate.js';
 import { supabase, SupabaseNotConfigured } from './_supabase.js';
 import { contractOccupancy, effectiveOccupancy, type LeaseFacts, type ProfileFacts, type ReservationFacts, type StatusOverride } from '../src/shared/roomOccupancy.js';
 import {
@@ -250,8 +251,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         });
     }
 
+    // the combined totals across several branches are a Business feature (each branch's own card stays open)
+    const combinedLocked = ids.length > 1 && !(await ownerHasPlan(owner, 'business'));
     const out: BranchSummaryResponse & { failed: string[]; lastAccess: Record<string, string | null> } = {
-        branches, canSeeFinance, generatedAt: new Date().toISOString(), failed,
+        branches, canSeeFinance, combinedLocked, generatedAt: new Date().toISOString(), failed,
         lastAccess: Object.fromEntries(ids.map(id => [id, lastAccess.get(id) ?? null])),
     };
     res.status(200).json(out);

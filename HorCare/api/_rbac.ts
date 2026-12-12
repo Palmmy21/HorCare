@@ -1,5 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin, db } from './_firebase.js';
+import { requirePlan, type PlanLevel } from './_plan-gate.js';
 import {
     isRole, permissionsForRole,
     type MemberDoc, type Permission, type Role,
@@ -29,6 +30,18 @@ export interface AuthContext {
  * On failure it has already written the response and returns null.
  */
 export async function authorize(
+    req: VercelRequest,
+    res: VercelResponse,
+    opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission; plan?: PlanLevel },
+): Promise<AuthContext | null> {
+    const ctx = await authorizeCaller(req, res, opts);
+    // A feature of a paid plan: the OWNER's plan decides (staff work under it). Checked after the caller, so a
+    // stranger learns nothing about someone else's plan.
+    if (ctx && opts.plan && !(await requirePlan(res, ctx.ownerUid, opts.plan))) return null;
+    return ctx;
+}
+
+async function authorizeCaller(
     req: VercelRequest,
     res: VercelResponse,
     opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission },

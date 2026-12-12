@@ -1,9 +1,10 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import {
-    collection, doc, setDoc, updateDoc, deleteDoc,
-    onSnapshot, query, orderBy, getDocs, getDoc
+    collection, doc, updateDoc, deleteDoc,
+    onSnapshot, query, orderBy, getDoc
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { apiPost } from '../utils/api';
 import type { Building, DormConfig } from '../types';
 
 /** `allowMigration` is true only for the owner: staff must never create or move data in the owner's account. */
@@ -67,19 +68,12 @@ export function useBuildings(userId: string | null, allowMigration: boolean = tr
         return () => unsub();
     }, [userId, allowMigration]);
 
+    /**
+     * A new property, created through /api/inventory, which checks the plan's branch limit (api/_inventory.ts).
+     * The refusal (ApiError 'building_limit', with a message to show) is thrown to the caller.
+     */
     const addBuilding = useCallback(async (name: string, initialConfig?: Partial<DormConfig>): Promise<Building | undefined> => {
         if (!userId) return;
-        const id = `building_${Date.now()}`;
-        const newBuilding: Building = {
-            id,
-            name: name.trim(),
-            created_at: new Date().toISOString(),
-            order: buildings.length,
-            building_type: initialConfig?.building_type || 'dormitory',
-        };
-        await setDoc(doc(db, `users/${userId}/buildings`, id), newBuilding);
-
-        // Initialize default configuration for the new building
         const configData: DormConfig = {
             building_type: initialConfig?.building_type || 'dormitory',
             electricity_rate: initialConfig?.electricity_rate ?? 8,
@@ -96,10 +90,11 @@ export function useBuildings(userId: string | null, allowMigration: boolean = tr
                 secondary_language: 'en',
             },
         };
-        await setDoc(doc(db, `users/${userId}/buildings/${id}/data/config`), configData);
-
-        return newBuilding;
-    }, [userId, buildings.length]);
+        const r = await apiPost<{ building: Building }>('inventory', {
+            action: 'building_create', owner_uid: userId, name: name.trim(), config: JSON.parse(JSON.stringify(configData)),
+        });
+        return r.building;
+    }, [userId]);
 
     const renameBuilding = useCallback(async (buildingId: string, name: string) => {
         if (!userId) return;
@@ -116,54 +111,9 @@ export function useBuildings(userId: string | null, allowMigration: boolean = tr
 }
 
 /**
- * One-time migration: copy data from legacy flat paths to the new buildings structure.
- * Legacy: users/{uid}/rooms, users/{uid}/bills, users/{uid}/data/config
- * New:    users/{uid}/buildings/{id}/rooms, .../bills, .../data/config
+ * The account's first property, made on the server (api/_inventory.ts first_building): the old single-property data
+ * (users/{uid}/rooms, bills, data/config) is moved under it when there is any. Does nothing once a property exists.
  */
 async function migrateLegacyData(userId: string) {
-    const buildingId = `building_${Date.now()}`;
-    const basePath = `users/${userId}/buildings/${buildingId}`;
-
-    // Check if legacy rooms exist
-    const legacyRoomsSnap = await getDocs(collection(db, `users/${userId}/rooms`));
-    if (legacyRoomsSnap.empty) {
-        // No legacy data — just create a default empty building
-        await setDoc(doc(db, `users/${userId}/buildings`, buildingId), {
-            id: buildingId,
-            name: 'หอพักหลัก',
-            created_at: new Date().toISOString(),
-            order: 0,
-        } as Building);
-        return;
-    }
-
-    // Has legacy data — migrate it
-    const writes: Promise<void>[] = [];
-
-    // Create building document
-    writes.push(setDoc(doc(db, `users/${userId}/buildings`, buildingId), {
-        id: buildingId,
-        name: 'หอพักหลัก',
-        created_at: new Date().toISOString(),
-        order: 0,
-    } as Building));
-
-    // Migrate config
-    const configSnap = await getDoc(doc(db, `users/${userId}/data/config`));
-    if (configSnap.exists()) {
-        writes.push(setDoc(doc(db, `${basePath}/data/config`), configSnap.data()));
-    }
-
-    // Migrate rooms
-    legacyRoomsSnap.docs.forEach(d => {
-        writes.push(setDoc(doc(db, `${basePath}/rooms/${d.id}`), d.data()));
-    });
-
-    // Migrate bills
-    const legacyBillsSnap = await getDocs(collection(db, `users/${userId}/bills`));
-    legacyBillsSnap.docs.forEach(d => {
-        writes.push(setDoc(doc(db, `${basePath}/bills/${d.id}`), d.data()));
-    });
-
-    await Promise.all(writes);
+    await apiPost('inventory', { action: 'first_building', owner_uid: userId });
 }

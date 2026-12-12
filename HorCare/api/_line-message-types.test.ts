@@ -44,7 +44,7 @@ beforeEach(() => {
     process.env.LINE_CHANNEL_SECRET = SECRET;
     process.env.LINE_CHANNEL_ACCESS_TOKEN = 'tenant-token';
     addAuthUser(OWNER, 'o@x.com', 'Owner');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/rooms/r101`, { room_number: '101', is_active: true, line_user_id: TENANT });
     seed(`line_rooms/${TENANT}`, { uid: OWNER, building_id: BLD, room_id: 'r101', room_number: '101' });

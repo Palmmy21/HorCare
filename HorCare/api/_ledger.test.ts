@@ -30,7 +30,7 @@ beforeEach(() => {
     vi.setSystemTime(new Date(TODAY));
     resetFake();
     for (const [u, n] of [[OWNER, 'Owner'], ['fin', 'Fin'], ['desk', 'Desk'], ['mgr', 'Mgr'], ['stranger', 'S']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     for (const b of [B1, B2]) seed(`users/${OWNER}/buildings/${b}`, { id: b });
     seed(`${b1}/rooms/r1`, { room_number: 'R1' });
     seed(`${b1}/rooms/r2`, { room_number: 'R2' });

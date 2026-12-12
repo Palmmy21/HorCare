@@ -24,7 +24,7 @@ const d = (n: number) => addDays(today, n);
 beforeEach(() => {
     resetFake(); sb.reset(); configured = true;
     for (const [u, n] of [[OWNER, 'Owner'], ['desk', 'Desk'], ['fin', 'Fin'], ['tech', 'Tech'], ['other', 'Other']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     for (const b of [B1, B2]) seed(`users/${OWNER}/buildings/${b}`, { id: b });
     seed(`users/${OWNER}/buildings/${B1}/rooms/r1`, { room_number: 'A01', is_active: true });
     seed(`users/${OWNER}/buildings/${B1}/rooms/r2`, { room_number: 'A02', is_active: true });

@@ -25,7 +25,7 @@ beforeEach(() => {
     addAuthUser('desk', 'd@x.com', 'Desk');
     addAuthUser('tech', 't@x.com', 'Tech');
     addAuthUser('other-owner', 'oo@x.com');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // the feature is a paid-plan one (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Dorm A' } });
     seed(`${B}/rooms/r101`, { room_number: '101', is_active: true });
@@ -64,6 +64,13 @@ const staffCall = (link: string, body: Record<string, unknown>) => {
 };
 
 describe('staff directory', () => {
+    it('work orders are a paid-plan feature: a free owner gets 402 plan_required', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        const res = (await call(OWNER, { action: 'create', room_id: 'r101', work_type: 'repair', description: 'x', priority: 'low' })) as R;
+        expect(res.statusCode).toBe(402);
+        expect(res.body).toMatchObject({ error: 'plan_required', plan: 'paid' });
+    });
+
     it('manager creates staff; validates input', async () => {
         const id = await newStaff();
         expect(read(`${B}/staff/${id}`)).toMatchObject({ name: 'Somsak', role: 'technician', active: true, line_user_id: null });

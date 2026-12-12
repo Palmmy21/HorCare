@@ -22,6 +22,7 @@ import { admin, db } from './_firebase.js';
 import { appBaseUrl } from './_app-url.js';
 import { writeAudit } from './_audit.js';
 import { authorize } from './_rbac.js';
+import { requirePlan } from './_plan-gate.js';
 import { installOaMenu, isOaMenuKind, oaMenuState, OaMenuError, removeOaMenu, type OaMenuKind } from './_oa-rich-menu.js';
 
 export const config = { maxDuration: 20 };
@@ -176,6 +177,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'property.update' });
     if (!ctx) return;
     if (ctx.uid !== ctx.ownerUid) { res.status(403).json({ error: 'forbidden' }); return; }
+    // your own LINE OA is a paid-plan feature: connecting and setting it up are refused on the free plan, while
+    // looking at it and taking it off (status, disconnect, removing the menu or LIFF) stay possible
+    if ((body.action === 'connect' || body.action === 'liff_setup' || body.action === 'rich_menu_install') && !(await requirePlan(res, ctx.ownerUid, 'paid'))) return;
 
     const audit = (note: string, label: string) => writeAudit({
         ownerUid: ctx.ownerUid, propertyId: null, userId: ctx.uid, userName: ctx.displayName, role: ctx.role,

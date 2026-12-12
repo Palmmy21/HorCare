@@ -12,6 +12,7 @@
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHash, randomInt } from 'node:crypto';
+import { ownerHasPlan } from './_plan-gate.js';
 import { db } from './_firebase.js';
 import { authorize } from './_rbac.js';
 import { writeAudit } from './_audit.js';
@@ -88,12 +89,17 @@ export async function propertiesOf(ownerUid: string, allowed: '*' | string[]): P
     return out;
 }
 
+const MULTI_PROPERTY_NOTE = (n: number) =>
+    `ℹ️ แสดงเฉพาะสาขาแรกจากทั้งหมด ${n} สาขา\nดูยอดทุกสาขาในคำสั่งเดียวได้ในแพ็กเกจ HorCare Business`;
+
 /** The month's figures, one text per property (at most 10): what #ยอด, #ค้าง and #ห้องว่าง answer. */
 export async function figureTexts(ownerUid: string, props: { id: string; name: string }[], cmd: 'summary' | 'unpaid' | 'vacant'): Promise<string[]> {
     const today = todayTh();
     const month = today.slice(0, 7);
     const parts: string[] = [];
-    for (const p of props.slice(0, 10)) {
+    // figures for several properties in one answer are a Business feature; other plans get their first property
+    const multi = props.length > 1 && !(await ownerHasPlan(ownerUid, 'business'));
+    for (const p of (multi ? props.slice(0, 1) : props.slice(0, 10))) {
         const base = `users/${ownerUid}/buildings/${p.id}`;
         if (cmd === 'vacant') {
             parts.push(formatVacant(p.name, await vacantRooms(ownerUid, p.id, false)));
@@ -102,6 +108,7 @@ export async function figureTexts(ownerUid: string, props: { id: string; name: s
         const bills = (await db.collection(`${base}/bills`).where('month', '==', month).get()).docs.map(d => d.data() as BillFacts);
         parts.push(cmd === 'summary' ? formatSummary(p.name, thaiMonthLabel(month), monthFigures(bills, today)) : formatUnpaid(p.name, bills));
     }
+    if (multi) parts.push(MULTI_PROPERTY_NOTE(props.length));
     return parts;
 }
 

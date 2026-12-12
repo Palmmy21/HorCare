@@ -13,7 +13,6 @@ import { db } from './_firebase.js';
 import { authorize } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { linePush, resolveLineToken, roomLineChannel, roomLineToken } from './_line.js';
-import { requireLinePlan } from './_plan-gate.js';
 import { walkInLinkOf } from './_walkin.js';
 import { roomsOnThisOa } from './_line-binding.js';
 import { roomsOfLink, sameRoom } from '../src/shared/lineRooms.js';
@@ -207,11 +206,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (typeof body.line_user_id !== 'string' || !LINE_ID_RE.test(body.line_user_id)) { res.status(400).json({ error: 'invalid_input' }); return; }
 
     const ctx = await authorize(req, res, {
-        ownerUid: body.owner_uid, buildingId, permission: body.action === 'send' ? 'message.send' : 'message.read',
+        ownerUid: body.owner_uid, buildingId, permission: body.action === 'send' ? 'message.send' : 'message.read', plan: 'paid',
     });
     if (!ctx) return;
-    // reading the chat stays open (it is what tenants already sent); replying is a LINE push
-    if (body.action === 'send' && !(await requireLinePlan(res, ctx.ownerUid))) return;
 
     try {
         await handleAuthorized(req, res, body as Body & { line_user_id: string }, buildingId, ctx);

@@ -39,6 +39,8 @@ export interface BranchSummaryResponse {
   branches: BranchSummary[];
   /** False when the caller lacks finance.read: revenue is null on every branch. */
   canSeeFinance: boolean;
+  /** True when the owner has several branches but not the Business plan: the page shows no combined totals. */
+  combinedLocked?: boolean;
   generatedAt: string;
 }
 

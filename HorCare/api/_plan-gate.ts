@@ -8,7 +8,7 @@
 import type { VercelResponse } from '@vercel/node';
 import { db } from './_firebase.js';
 import { effectiveLicense } from '../src/shared/trial.js';
-import { isPaidPlan, isPlusOrAbove } from '../src/shared/plans.js';
+import { isBusinessPlan, isPaidPlan, isPlusOrAbove, isProOrAbove } from '../src/shared/plans.js';
 
 export const PLAN_REQUIRED = 'plan_required';
 export const LINE_PLAN_MESSAGE = 'การส่งข้อความทาง LINE ใช้ได้ในแพ็กเกจที่ชำระเงิน (HorCare Pro ขึ้นไป) หรือช่วงทดลองใช้';
@@ -43,5 +43,30 @@ export function lineGate(): (ownerUid: string) => Promise<boolean> {
 export async function requireLinePlan(res: VercelResponse, ownerUid: string): Promise<boolean> {
     if (await ownerCanSendLine(ownerUid)) return true;
     res.status(402).json({ error: PLAN_REQUIRED, message: LINE_PLAN_MESSAGE });
+    return false;
+}
+
+/** What a feature needs: any paid plan (or a trial), Plus and above, HorCare Pro and above, or Business. */
+export type PlanLevel = 'paid' | 'plus' | 'pro' | 'business';
+
+const LEVEL_CHECK: Record<PlanLevel, (license: string) => boolean> = {
+    paid: isPaidPlan, plus: isPlusOrAbove, pro: isProOrAbove, business: isBusinessPlan,
+};
+export const PLAN_LEVEL_MESSAGE: Record<PlanLevel, string> = {
+    paid: 'ฟีเจอร์นี้ใช้ได้ในแพ็กเกจที่ชำระเงิน (HorCare Pro ขึ้นไป) หรือช่วงทดลองใช้',
+    plus: 'ฟีเจอร์นี้ใช้ได้ในแพ็กเกจ HorCare Pro ขึ้นไป หรือช่วงทดลองใช้',
+    pro: 'ฟีเจอร์นี้ใช้ได้ในแพ็กเกจ HorCare Pro ขึ้นไป หรือช่วงทดลองใช้',
+    business: 'ฟีเจอร์นี้ใช้ได้ในแพ็กเกจ Business',
+};
+
+/** Does the owner's plan (a running trial counts as Pro) reach this level? */
+export async function ownerHasPlan(ownerUid: string, level: PlanLevel): Promise<boolean> {
+    return LEVEL_CHECK[level](await ownerLicense(ownerUid));
+}
+
+/** Answers 402 plan_required (with what is needed) and returns false when the owner's plan is below `level`. */
+export async function requirePlan(res: VercelResponse, ownerUid: string, level: PlanLevel): Promise<boolean> {
+    if (await ownerHasPlan(ownerUid, level)) return true;
+    res.status(402).json({ error: PLAN_REQUIRED, plan: level, message: PLAN_LEVEL_MESSAGE[level] });
     return false;
 }

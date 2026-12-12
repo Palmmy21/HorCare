@@ -126,7 +126,7 @@ async function login(req: VercelRequest, res: VercelResponse, body: Body) {
 async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
     const buildingId = body.building_id;
     if (typeof buildingId !== 'string' || !buildingId) { res.status(400).json({ error: 'building_id is required' }); return; }
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'property.update' });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission: 'property.update', plan: 'paid' });
     if (!ctx) return;
     if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
     const owner = ctx.ownerUid;

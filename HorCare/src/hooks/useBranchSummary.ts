@@ -5,6 +5,7 @@ import type { BranchSummary } from '../shared/branchSummary';
 interface SummaryResponse {
   branches: BranchSummary[];
   canSeeFinance: boolean;
+  combinedLocked?: boolean;
   failed: string[];
   lastAccess: Record<string, string | null>;
 }
@@ -78,6 +79,7 @@ export function useBranchSummary(userUid: string | null | undefined, ownerUid: s
     byId: new Map((data?.branches ?? []).map(b => [b.id, b])),
     failed: new Set(data?.failed ?? []),
     canSeeFinance: data?.canSeeFinance ?? false,
+    combinedLocked: data?.combinedLocked ?? false,
     lastAccess,
     loading,
     error,

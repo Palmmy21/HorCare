@@ -1,9 +1,11 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-    collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, serverTimestamp, writeBatch, runTransaction
+    collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, serverTimestamp, runTransaction
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { logActivity, diffFields } from '../utils/auditLog';
+import { apiPost, ApiError } from '../utils/api';
+import { toast } from 'react-hot-toast';
 import { findDuplicates, MAX_BULK_ROOMS } from '../utils/bulkRooms';
 import { defaultRentType } from '../utils/workspaceTerminology';
 import type { DormConfig, Room, MonthlyBill, UserProfile, Fine, CommonFee, BillAdjustment } from '../types';
@@ -279,31 +281,54 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         }
     }, [userPath, userId, buildingId, bills, rooms, commonFees, anchorMonth, config]);
 
-    // Room operations
+    // Room operations — created through /api/inventory, which checks the plan's room limit (api/_inventory.ts)
+    const createRooms = useCallback(async (docs: Partial<Room>[]): Promise<string[]> => {
+        if (!userId || !buildingId) throw new Error('no_property');
+        try {
+            const r = await apiPost<{ created: number; ids: string[] }>('inventory', {
+                action: 'room_create', owner_uid: userId, building_id: buildingId,
+                rooms: JSON.parse(JSON.stringify(docs)) as Partial<Room>[], // Firestore refuses undefined
+            });
+            return r.ids;
+        } catch (err) {
+            if (err instanceof ApiError && err.code === 'duplicate_room_numbers') {
+                const e = new Error('duplicate_room_numbers') as Error & { duplicates?: string[] };
+                e.duplicates = Array.isArray(err.data.duplicates) ? err.data.duplicates as string[] : [];
+                throw e;
+            }
+            throw err;
+        }
+    }, [userId, buildingId]);
+
+    const newRoomDefaults = useCallback((): Omit<Room, 'id' | 'room_number'> => ({
+        room_type: config.building_type === 'commercial' ? 'commercial' : 'dormitory',
+        current_meter_elec: 0,
+        current_meter_water: 0,
+        is_active: true,
+        rent_amount: config.room_rent,
+        rent_type: defaultRentType(config.building_type, config.market_config?.default_rent_cycle),
+    }), [config.room_rent, config.building_type, config.market_config?.default_rent_cycle]);
+
+    /** One room. A refusal (the plan's room limit, a lost connection) is shown here; returns undefined then. */
     const addRoom = useCallback(async (roomNumber: string) => {
         if (!userPath) return;
-        const roomId = `room_${Date.now()}`;
-        const newRoom: Room = {
-            id: roomId,
-            room_number: roomNumber,
-            room_type: config.building_type === 'commercial' ? 'commercial' : 'dormitory',
-            current_meter_elec: 0,
-            current_meter_water: 0,
-            is_active: true,
-            rent_amount: config.room_rent,
-            rent_type: defaultRentType(config.building_type, config.market_config?.default_rent_cycle)
-        };
-        await setDoc(doc(db, userPath, 'rooms', roomId), newRoom);
-        logActivity({
-            action: 'CREATE', resourceType: 'room', resourceId: roomId,
-            resourceLabel: `Room ${roomNumber}`, after: { room_number: roomNumber, rent_amount: newRoom.rent_amount },
-        });
-        return newRoom;
-    }, [userPath, config.room_rent, config.building_type, config.market_config?.default_rent_cycle]);
+        try {
+            const [roomId] = await createRooms([{ ...newRoomDefaults(), room_number: roomNumber }]);
+            const newRoom: Room = { ...newRoomDefaults(), id: roomId, room_number: roomNumber };
+            logActivity({
+                action: 'CREATE', resourceType: 'room', resourceId: roomId,
+                resourceLabel: `Room ${roomNumber}`, after: { room_number: roomNumber, rent_amount: newRoom.rent_amount },
+            });
+            return newRoom;
+        } catch (err) {
+            toast.error((err as Error).message === 'duplicate_room_numbers' ? `ห้อง ${roomNumber} มีอยู่แล้ว` : `เพิ่มห้องไม่สำเร็จ: ${(err as Error).message}`);
+            return undefined;
+        }
+    }, [userPath, createRooms, newRoomDefaults]);
 
     /**
-     * Create many rooms atomically per chunk. Rejects (creating nothing) if any room
-     * number already exists in this property or repeats inside the request.
+     * Create many rooms. Rejects (creating nothing) if any room number already exists in this property or repeats
+     * inside the request, or if they would pass the plan's room limit (ApiError 'room_limit', with the message).
      */
     const addRoomsBulk = useCallback(async (inputs: Partial<Room>[]): Promise<{ created: number; ids: string[] }> => {
         if (!userPath) throw new Error('no_property');
@@ -320,29 +345,8 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             throw err;
         }
 
-        const stamp = Date.now();
-        const docs: Room[] = inputs.map((input, i) => ({
-            room_type: config.building_type === 'commercial' ? 'commercial' : 'dormitory',
-            current_meter_elec: 0,
-            current_meter_water: 0,
-            is_active: true,
-            rent_amount: config.room_rent,
-            rent_type: defaultRentType(config.building_type, config.market_config?.default_rent_cycle),
-            ...input,
-            room_number: String(input.room_number).trim(),
-            id: `room_${stamp}_${i}`,
-        }));
-
-        // Firestore batches are capped at 500 writes.
-        for (let i = 0; i < docs.length; i += 400) {
-            const batch = writeBatch(db);
-            for (const r of docs.slice(i, i + 400)) {
-                // Firestore rejects `undefined` field values.
-                const clean = JSON.parse(JSON.stringify(r)) as Room;
-                batch.set(doc(db, userPath, 'rooms', r.id), clean);
-            }
-            await batch.commit();
-        }
+        const docs = inputs.map(input => ({ ...newRoomDefaults(), ...input, room_number: String(input.room_number).trim() }));
+        const ids = await createRooms(docs);
 
         logActivity({
             action: 'CREATE', resourceType: 'room', resourceId: null,
@@ -350,8 +354,8 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             after: { count: docs.length, first: docs[0].room_number, last: docs[docs.length - 1].room_number },
             note: 'bulk create',
         });
-        return { created: docs.length, ids: docs.map(d => d.id) };
-    }, [userPath, rooms, config.building_type, config.room_rent, config.market_config?.default_rent_cycle]);
+        return { created: ids.length, ids };
+    }, [userPath, rooms, createRooms, newRoomDefaults]);
 
     const updateRoom = useCallback(async (roomId: string, updates: Partial<Room>) => {
         if (!userPath) return;

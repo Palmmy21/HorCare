@@ -54,7 +54,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (typeof buildingId !== 'string' || !buildingId) { res.status(400).json({ error: 'building_id is required' }); return; }
 
     const permission: Permission = action === 'overview' ? 'leasing.read' : 'leasing.manage';
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId, permission, plan: 'paid' });
     if (!ctx) return;
     if (!(await buildingExists(ctx.ownerUid, buildingId))) { res.status(404).json({ error: 'property_not_found' }); return; }
 

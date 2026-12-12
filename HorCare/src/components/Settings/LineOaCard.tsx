@@ -228,7 +228,11 @@ function RichMenuSetup({ ownerUid, buildingId, status, onChanged }: { ownerUid: 
  * out), one button. The webhook is set and proven by the server; what only LINE's console can do is shown as a
  * checklist that re-checks itself.
  */
-export default function LineOaCard({ ownerUid, buildingId }: { ownerUid: string; buildingId?: string }) {
+export default function LineOaCard({ ownerUid, buildingId, hideUnconnected = false }: {
+    ownerUid: string; buildingId?: string;
+    /** the free plan: show the card only for an OA connected earlier (to check or disconnect it), not to connect one */
+    hideUnconnected?: boolean;
+}) {
     const [status, setStatus] = useState<Status | null>(null);
     const [forbidden, setForbidden] = useState(false);
     const [fields, setFields] = useState({ secret: '', token: '' });
@@ -291,6 +295,7 @@ export default function LineOaCard({ ownerUid, buildingId }: { ownerUid: string;
     };
 
     if (forbidden) return null;
+    if (hideUnconnected && !status?.connected) return null;
 
     const problem = setupProblem(fields);
     const broken = status?.connected && (status.token_valid === false || status.webhook_matches === false);

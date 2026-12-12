@@ -35,10 +35,21 @@ describe('firestore.rules: staff are scoped to their buildings', () => {
   it('staff can never create, rename or delete a building, nor touch the legacy owner-level paths', () => {
     const building = rules.slice(rules.indexOf('match /buildings/{buildingId}'));
     const head = building.slice(0, building.indexOf('match /rooms/'));
-    expect(head).toMatch(/allow write: if isOwner\(userId\) && isNotBanned\(\) && licenseActive\(userId\);/);
+    expect(head).toMatch(/allow create: if false;/);
+    expect(head).toMatch(/allow update, delete: if isOwner\(userId\) && isNotBanned\(\) && licenseActive\(userId\);/);
     expect(head).not.toMatch(/member/);
     const legacy = rules.slice(rules.indexOf('Legacy flat paths'));
     expect(legacy).not.toMatch(/member(Can|HasPerm|All)/);
+  });
+
+  it('no client creates a property or a room: the server does, checking the plan\'s limits (api/_inventory.ts)', () => {
+    const building = rules.slice(rules.indexOf('match /buildings/{buildingId}'));
+    const rooms = building.slice(building.indexOf('match /rooms/'), building.indexOf('match /rooms/') + 400);
+    expect(rooms).toMatch(/allow create: if false;/);
+    // the legacy owner-level users/{uid}/rooms is the last rooms match
+    const legacyRooms = rules.slice(rules.lastIndexOf('match /rooms/'), rules.lastIndexOf('match /rooms/') + 300);
+    expect(rules.lastIndexOf('match /rooms/')).toBeGreaterThan(rules.indexOf('match /rooms/'));
+    expect(legacyRooms).toMatch(/allow create: if false;/);
   });
 
   it('what staff may change needs the organisation\'s licence like the owner\'s own writes', () => {
