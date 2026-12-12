@@ -14,11 +14,12 @@
 
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db, admin } from './_firebase.js';
-import { effectiveLicense } from '../src/shared/trial.js';
+import { authorize } from './_rbac.js';
+import { ownerCanUseAi } from './_plan-gate.js';
+import { rateLimitBy } from './_abuse-guard.js';
 import { aiGenerate, extractJson } from './_ai.js';
 
 import { errorInfo } from '../src/shared/errorInfo.js';
-import { isPlusOrAbove } from '../src/shared/plans.js';
 
 
 // ── Gemini Vision call ────────────────────────────────────────────────────────
@@ -83,23 +84,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-        // ── Auth ──────────────────────────────────────────────────────────────
-        const authHeader = req.headers.authorization;
-        if (!authHeader?.startsWith('Bearer ')) {
-            res.status(401).json({ error: 'unauthenticated' });
-            return;
+        // ── Auth + plan: the caller may record meters on that property, and the OWNER's plan is Plus or above ──
+        // (a team member's own account is on the free plan; the plan that counts is the owner's, as everywhere else).
+        // Older clients send no owner_uid: they are the owner themselves.
+        const body = (req.body ?? {}) as { owner_uid?: unknown; building_id?: unknown };
+        let ownerUid: string;
+        let callerUid: string;
+        if (typeof body.owner_uid === 'string' && body.owner_uid) {
+            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'meter.record' });
+            if (!ctx) return;
+            ownerUid = ctx.ownerUid;
+            callerUid = ctx.uid;
+        } else {
+            const authHeader = req.headers.authorization;
+            if (!authHeader?.startsWith('Bearer ')) {
+                res.status(401).json({ error: 'unauthenticated' });
+                return;
+            }
+            callerUid = ownerUid = (await admin.auth().verifyIdToken(authHeader.split('Bearer ')[1])).uid;
         }
-        const idToken = authHeader.split('Bearer ')[1];
-        const decoded = await admin.auth().verifyIdToken(idToken);
-        const uid = decoded.uid;
-
-        // ── Plan check (Plus / Pro only) ──────────────────────────────────────
-        const userDoc = await db.collection('users').doc(uid).get();
-        const license = effectiveLicense(userDoc.data());
-        if (!isPlusOrAbove(license)) {
+        if (!(await ownerCanUseAi(ownerUid))) {
             res.status(403).json({ error: 'feature_locked', message: 'ฟีเจอร์นี้สำหรับแพ็กเกจ Plus และ Pro เท่านั้น' });
             return;
         }
+        // every photo is a paid AI call: far above a real round of meter reading, low enough to stop a loop
+        if (!(await rateLimitBy(callerUid, 'read-meter', 300, 3600)).ok) {
+            res.status(429).json({ error: 'rate_limited', message: 'อ่านรูปบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' });
+            return;
+        }
+        const uid = ownerUid;
 
         // ── Validate input ────────────────────────────────────────────────────
         const { imageBase64, mimeType } = (req.body ?? {}) as {
@@ -124,7 +137,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const result = await callGeminiVision(imageBase64, safeMime);
 
         // Log usage (best-effort, ไม่ block response)
-        db.collection('users').doc(uid).collection('meter_ocr_log')
+        db.collection(`users/${uid}/meter_ocr_log`)
             .add({
                 at: admin.firestore.FieldValue.serverTimestamp(),
                 meterType: result.meterType,

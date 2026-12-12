@@ -287,7 +287,7 @@ type MarketTab = 'audit' | 'closures' | 'market_closures' | 'walkins';
  * ตลาด: the revenue audit (ตรวจยอดรายได้), stalls' own closure notices, days the market itself shut, and walk-ins.
  * Each tab shows only for those who may use it (`permissions` null = the owner); the server checks again.
  */
-export default function MarketPage({ ownerUid, buildingId, permissions = null, dormName }: Props & { permissions?: readonly Permission[] | null; dormName?: string }) {
+export default function MarketPage({ ownerUid, buildingId, permissions = null, dormName, canSendLine = true }: Props & { permissions?: readonly Permission[] | null; dormName?: string; canSendLine?: boolean }) {
     const can = (p: Permission) => permissions === null || permissions.includes(p);
     const tabs: { id: MarketTab; label: string; Icon: typeof Store; show: boolean }[] = [
         { id: 'audit', label: 'ตรวจยอดรายได้', Icon: ShieldCheck, show: can('finance.read') },
@@ -311,7 +311,7 @@ export default function MarketPage({ ownerUid, buildingId, permissions = null, d
             </div>
             {current === 'audit' && <RevenueAudit ownerUid={ownerUid} buildingId={buildingId} dormName={dormName} />}
             {current === 'closures' && <ClosuresTab ownerUid={ownerUid} buildingId={buildingId} />}
-            {current === 'market_closures' && <MarketClosures ownerUid={ownerUid} buildingId={buildingId} canEdit={can('shop.update')} />}
+            {current === 'market_closures' && <MarketClosures ownerUid={ownerUid} buildingId={buildingId} canEdit={can('shop.update')} canSendLine={canSendLine} />}
             {current === 'walkins' && <WalkInsTab ownerUid={ownerUid} buildingId={buildingId} />}
             {open.length === 0 && <p style={{ color: 'var(--color-gray-500)' }}>บัญชีนี้ไม่มีสิทธิ์ใช้งานเมนูตลาด</p>}
         </div>

@@ -21,6 +21,7 @@ import { planKindOf } from '../../shared/floorPlan';
 import FloorPlanBoard from '../FloorPlan/FloorPlanBoard';
 import { usePlanView } from '../FloorPlan/usePlanView';
 import { canOpenView } from '../../shared/viewAccess';
+import { isProOrAbove } from '../../shared/plans';
 import type { Permission } from '../../shared/permissions';
 
 interface DashboardProps {
@@ -298,8 +299,10 @@ export default function Dashboard({
             {activeTab === 'ai' ? (
                 <NongCarePanel
                     contextData={aiContext}
-                    isPro={license === 'active' || (license || '').includes('large')}
+                    isPro={isProOrAbove(license)}
                     onUpgrade={onUpgrade || (() => {})}
+                    ownerUid={uid}
+                    buildingId={buildingId}
                 />
             ) : (
             <div className="dash-grid">

@@ -1554,8 +1554,8 @@ export default function Settings(props: SettingsProps) {
                 <>
             {uid && <LineOaCard ownerUid={uid} buildingId={buildingId} />}
             <ListingSettingsSection config={config} ownerUid={uid} buildingId={buildingId} />
-            <OwnerLineSection ownerUid={uid} />
-            <LineGroupSection ownerUid={uid} />
+            <OwnerLineSection ownerUid={uid} canSendLine={isPaid} onUpgrade={onUpgrade} />
+            <LineGroupSection ownerUid={uid} canSendLine={isPaid} onUpgrade={onUpgrade} />
             {uid && <div className="settings-section"><PosLineCard ownerUid={uid} /></div>}
 
             {/* LINE Integration */}

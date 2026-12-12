@@ -1746,7 +1746,7 @@ function App() {
         )}
 
         {currentView === 'market' && user && activeBuildingId && !maidSession && terms.isMarket && (
-          <MarketPage ownerUid={orgUid} buildingId={activeBuildingId} permissions={staffPermissions} dormName={config?.bill_customization?.dorm_name} />
+          <MarketPage ownerUid={orgUid} buildingId={activeBuildingId} permissions={staffPermissions} dormName={config?.bill_customization?.dorm_name} canSendLine={lineEnabled} />
         )}
 
         {currentView === 'announcements' && user && activeBuildingId && !maidSession && (

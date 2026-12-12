@@ -7,6 +7,9 @@ interface NongCarePanelProps {
     contextData: Record<string, unknown>;
     isPro: boolean;
     onUpgrade: () => void;
+    /** the property shown: the server checks the owner's plan and the caller's finance rights there */
+    ownerUid?: string;
+    buildingId?: string;
 }
 
 interface Message {
@@ -15,7 +18,7 @@ interface Message {
     text: string;
 }
 
-export default function NongCarePanel({ contextData, isPro, onUpgrade }: NongCarePanelProps) {
+export default function NongCarePanel({ contextData, isPro, onUpgrade, ownerUid, buildingId }: NongCarePanelProps) {
     const [messages, setMessages] = useState<Message[]>([
         { 
             id: '1', 
@@ -54,7 +57,9 @@ export default function NongCarePanel({ contextData, isPro, onUpgrade }: NongCar
                 },
                 body: JSON.stringify({
                     prompt: userText,
-                    context: contextData
+                    context: contextData,
+                    owner_uid: ownerUid,
+                    building_id: buildingId,
                 })
             });
 
@@ -64,7 +69,7 @@ export default function NongCarePanel({ contextData, isPro, onUpgrade }: NongCar
                 if (res.status === 403) {
                     throw new Error('pro_required');
                 }
-                throw new Error(data.details || data.error || 'API Error');
+                throw new Error(data.details || data.message || data.error || 'API Error');
             }
 
             setMessages(prev => [...prev, { id: Date.now().toString(), role: 'assistant', text: data.reply }]);

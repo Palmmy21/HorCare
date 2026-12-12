@@ -671,6 +671,8 @@ export default function MeterRecording({
                 {photoReaderId === room.id && (
                     <MeterPhotoReader
                         roomNumber={room.room_number}
+                        ownerUid={ownerUid}
+                        buildingId={buildingId}
                         onConfirm={handlePhotoConfirm}
                         onClose={() => setPhotoReaderId(null)}
                     />

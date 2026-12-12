@@ -4,9 +4,15 @@ import { toast } from 'react-hot-toast';
 import { apiPost } from '../../utils/api';
 import JoinQr from '../Common/JoinQr';
 import { OWNER_HELP } from '../../shared/ownerCommands';
+import PlanLockNote from '../Common/PlanLockNote';
 
 /** Settings → การเชื่อมต่อ: link this account to the team LINE OA — the admin menu, and figures (#ยอด #ค้าง #ห้องว่าง) for those who may see them. */
-export default function OwnerLineSection({ ownerUid }: { ownerUid?: string }) {
+export default function OwnerLineSection({ ownerUid, canSendLine = true, onUpgrade }: {
+    ownerUid?: string;
+    /** a paid plan or a running trial: LINE copies of alerts are pushes, refused on the free plan (api/_plan-gate.ts) */
+    canSendLine?: boolean;
+    onUpgrade?: () => void;
+}) {
     const [linked, setLinked] = useState<boolean | null>(null);
     const [code, setCode] = useState<{ code: string; expires_at: number } | null>(null);
     const [busy, setBusy] = useState(false);
@@ -60,6 +66,13 @@ export default function OwnerLineSection({ ownerUid }: { ownerUid?: string }) {
                 เชื่อมบัญชีนี้กับ LINE ของทีมงาน (HorCare Maintenance) เมนูใน LINE จะเปลี่ยนเป็นเมนูผู้ดูแล: งานทั้งหมด ทีมงาน และจดมิเตอร์
                 บัญชีที่มีสิทธิ์ดูการเงินพิมพ์ <strong>#ยอด</strong> <strong>#ค้าง</strong> หรือ <strong>#ห้องว่าง</strong> ในแชทเพื่อดูสรุปได้ด้วย
             </p>
+
+            {!canSendLine && (
+                <PlanLockNote onUpgrade={onUpgrade}>
+                    แพ็กเกจฟรีเชื่อม LINE ได้ ใช้เมนูผู้ดูแลและพิมพ์ #ยอด #ค้าง #ห้องว่าง ได้ตามปกติ
+                    แต่<strong>ไม่ส่งแจ้งเตือนเข้า LINE</strong> (ยังแจ้งเตือนในแอปและบนมือถือ) ใช้ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้
+                </PlanLockNote>
+            )}
 
             {code ? (
                 <div className="owner-line-code">

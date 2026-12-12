@@ -6939,3 +6939,8 @@ html.dark .pt-option.is-on .pt-check { color: var(--color-white); }
   .it-layout { grid-template-columns: 1fr; }
   .it-preview { position: static; }
 }
+
+/* "needs a paid plan" note inside a section (components/Common/PlanLockNote.tsx) */
+.plan-lock-note { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; margin-bottom: var(--space-3); padding: var(--space-3); border: 1px solid #F7D9B5; border-radius: var(--radius-md); background: #FFF7ED; color: #7C3A0A; font-size: 0.875rem; }
+.plan-lock-note-icon { flex: none; }
+.plan-lock-note-text { flex: 1 1 220px; min-width: 0; }

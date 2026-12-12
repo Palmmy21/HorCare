@@ -92,6 +92,8 @@ function collectionRef(path: string, filters: Filter[] = []) {
         // like Firestore, doc() with no id makes a new random one
         doc: (id?: string) => docRef(`${path}/${id ?? `auto${Math.random().toString(36).slice(2, 12)}`}`),
         where: (field: string, op: string, value: unknown) => collectionRef(path, [...filters, [field, op, value]]),
+        /** like Firestore add(): a new document with a random id */
+        add: async (data: Data) => { const ref = docRef(`${path}/auto${Math.random().toString(36).slice(2, 12)}`); await ref.set(data); return ref; },
         get: async () => { const docs = run(); return { docs, empty: docs.length === 0, size: docs.length }; },
         /** aggregation queries: count(), and sum() via admin.firestore.AggregateField.sum */
         count: () => ({ get: async () => { const n = run().length; aggregateCalls.push('count'); return { data: () => ({ count: n }) }; } }),

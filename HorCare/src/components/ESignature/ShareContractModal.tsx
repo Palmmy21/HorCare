@@ -101,6 +101,8 @@ export default function ShareContractModal({
       if (code === 'line_not_linked') {
         setLineLinked(false);
         toast.error('ห้องนี้ยังไม่ได้เชื่อม LINE กับหอ ใช้ลิงก์หรือ QR ด้านล่างแทน');
+      } else if (code === 'plan_required') {
+        toast.error('ส่งสัญญาทาง LINE ใช้ได้ในแพ็กเกจที่ชำระเงิน ใช้ลิงก์หรือ QR ด้านล่างแทนได้เลย');
       } else if (code === 'not_signable') {
         toast.error('สัญญานี้ลงนามแล้ว ส่งให้เซ็นซ้ำไม่ได้');
       } else if (code === 'line_not_configured') {

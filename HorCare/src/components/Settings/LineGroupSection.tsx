@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Copy, Link2Off, Loader2, RefreshCw, Users } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { apiPost, ApiError } from '../../utils/api';
+import PlanLockNote from '../Common/PlanLockNote';
 import { DEFAULT_GROUP_ALERTS, GROUP_ALERT_TYPES, GROUP_HELP, groupAlertLabel, type GroupAlertType } from '../../shared/groupBot';
 
 interface Group { id: string; name: string; kind: 'group' | 'room'; properties: '*' | string[]; alerts: GroupAlertType[]; linked_at: string }
@@ -10,7 +11,12 @@ interface Group { id: string; name: string; kind: 'group' | 'room'; properties: 
  * Settings → การเชื่อมต่อ: the HorCare bot in the team's own LINE group (api/_line-groups.ts). Invite the team OA into the
  * group, type a one-time code there, then pick what the group is told. Owner only: a group sees money and every room.
  */
-export default function LineGroupSection({ ownerUid }: { ownerUid?: string }) {
+export default function LineGroupSection({ ownerUid, canSendLine = true, onUpgrade }: {
+    ownerUid?: string;
+    /** a paid plan or a running trial: linking a group and its alerts are refused on the free plan (api/_plan-gate.ts) */
+    canSendLine?: boolean;
+    onUpgrade?: () => void;
+}) {
     const [groups, setGroups] = useState<Group[] | null>(null);
     const [properties, setProperties] = useState<{ id: string; name: string }[]>([]);
     const [hidden, setHidden] = useState(false);
@@ -73,6 +79,13 @@ export default function LineGroupSection({ ownerUid }: { ownerUid?: string }) {
                 และพิมพ์ <strong>ยอดวันนี้</strong> <strong>ค้างชำระ</strong> <strong>ห้องว่าง</strong> <strong>งานซ่อม</strong> ในกลุ่มเพื่อดูสรุปได้ บอทไม่ตอบแชทปกติของกลุ่ม
             </p>
 
+            {!canSendLine && (
+                <PlanLockNote onUpgrade={onUpgrade}>
+                    บอทในกลุ่ม LINE ใช้ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้
+                    {groups?.length ? ' กลุ่มที่เชื่อมไว้ยังตอบคำสั่งได้ แต่จะไม่ได้รับแจ้งเตือนจนกว่าจะต่ออายุแพ็กเกจ' : ''}
+                </PlanLockNote>
+            )}
+
             <ol className="owner-line-steps">
                 <li>{addFriend ? <>เพิ่มเพื่อน <a href={addFriend} target="_blank" rel="noopener noreferrer">LINE ทีมงาน HorCare</a></> : 'เพิ่มเพื่อน LINE OA ทีมงานของ HorCare'}</li>
                 <li>ในกลุ่ม LINE ของทีม กด ☰ → เชิญ → เลือก <strong>HorCare</strong> (บอทจะทักทายในกลุ่ม)</li>
@@ -88,7 +101,7 @@ export default function LineGroupSection({ ownerUid }: { ownerUid?: string }) {
             )}
 
             <div className="listing-actions">
-                <button type="button" className="btn btn-primary" disabled={busy === 'code'} onClick={() => void issue()}>
+                <button type="button" className="btn btn-primary" disabled={busy === 'code' || !canSendLine} onClick={() => void issue()}>
                     {busy === 'code' && <Loader2 size={16} className="pp-spin" aria-hidden />} สร้างรหัสเชื่อมกลุ่ม
                 </button>
                 <button type="button" className="btn btn-ghost" onClick={() => void load()}><RefreshCw size={16} aria-hidden /> โหลดรายชื่อกลุ่มใหม่</button>

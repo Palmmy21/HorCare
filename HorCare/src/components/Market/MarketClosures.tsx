@@ -20,14 +20,18 @@ const ERRORS: Record<string, string> = {
  * days are not counted as money owed by daily stalls in the revenue audit; with "ยกเว้นค่าเช่า" monthly stalls get them
  * off their rent too. Can be recorded after the fact.
  */
-export default function MarketClosures({ ownerUid, buildingId, canEdit }: { ownerUid: string; buildingId: string; canEdit: boolean }) {
+export default function MarketClosures({ ownerUid, buildingId, canEdit, canSendLine = true }: {
+    ownerUid: string; buildingId: string; canEdit: boolean;
+    /** a paid plan or a running trial: the LINE notice to vendors is refused on the free plan (api/_plan-gate.ts) */
+    canSendLine?: boolean;
+}) {
     const { rooms } = useBuildingRooms(ownerUid, buildingId);
     const zones = useMemo(() => [...new Set(rooms.map(r => (r.zone ?? '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'th', { numeric: true })), [rooms]);
     const today = todayTh();
     const [list, setList] = useState<MarketClosure[] | null>(null);
     const [show, setShow] = useState(false);
     const [busy, setBusy] = useState(false);
-    const [form, setForm] = useState<{ from: string; to: string; reason: MarketClosureReason; zones: string[]; note: string; waive: boolean; notify: boolean }>({ from: today, to: today, reason: 'power', zones: [], note: '', waive: false, notify: true });
+    const [form, setForm] = useState<{ from: string; to: string; reason: MarketClosureReason; zones: string[]; note: string; waive: boolean; notify: boolean }>({ from: today, to: today, reason: 'power', zones: [], note: '', waive: false, notify: canSendLine });
 
     const call = useCallback(async <T,>(body: Record<string, unknown>) => apiPost<T>('market', { owner_uid: ownerUid, building_id: buildingId, ...body }), [ownerUid, buildingId]);
     const load = useCallback(async () => {
@@ -39,8 +43,8 @@ export default function MarketClosures({ ownerUid, buildingId, canEdit }: { owne
     const save = async () => {
         setBusy(true);
         try {
-            const r = await call<{ line_sent?: number; line_failed?: number }>({ action: 'market_closure_add', from_date: form.from, to_date: form.to, reason: form.reason, zones: form.zones.length ? form.zones : null, note: form.note || null, waive_rent: form.waive, notify_line: form.notify });
-            toast.success(form.notify ? `บันทึกแล้ว · แจ้งผู้ค้าทาง LINE ${r.line_sent ?? 0} คน${r.line_failed ? ` (ส่งไม่ถึง ${r.line_failed})` : ''}` : 'บันทึกตลาดหยุดแล้ว');
+            const r = await call<{ line_sent?: number; line_failed?: number }>({ action: 'market_closure_add', from_date: form.from, to_date: form.to, reason: form.reason, zones: form.zones.length ? form.zones : null, note: form.note || null, waive_rent: form.waive, notify_line: form.notify && canSendLine });
+            toast.success(form.notify && canSendLine ? `บันทึกแล้ว · แจ้งผู้ค้าทาง LINE ${r.line_sent ?? 0} คน${r.line_failed ? ` (ส่งไม่ถึง ${r.line_failed})` : ''}` : 'บันทึกตลาดหยุดแล้ว');
             setShow(false);
             setForm(f => ({ ...f, note: '', zones: [], waive: false }));
             await load();
@@ -88,7 +92,7 @@ export default function MarketClosures({ ownerUid, buildingId, canEdit }: { owne
                     )}
                     <label><span className="form-label">หมายเหตุ</span><input className="form-input" maxLength={300} value={form.note} onChange={e => setForm(f => ({ ...f, note: e.target.value }))} placeholder="เช่น หม้อแปลงไฟเสีย ไฟกลับมา 16:00" /></label>
                     <label className="mc-check"><input type="checkbox" checked={form.waive} onChange={e => setForm(f => ({ ...f, waive: e.target.checked }))} /> ยกเว้นค่าเช่าแผงรายเดือนตามจำนวนวันที่หยุด</label>
-                    <label className="mc-check"><input type="checkbox" checked={form.notify} onChange={e => setForm(f => ({ ...f, notify: e.target.checked }))} /> แจ้งผู้ค้าในโซนที่หยุดทาง LINE ทันที</label>
+                    <label className="mc-check"><input type="checkbox" checked={form.notify && canSendLine} disabled={!canSendLine} onChange={e => setForm(f => ({ ...f, notify: e.target.checked }))} /> แจ้งผู้ค้าในโซนที่หยุดทาง LINE ทันที{!canSendLine && ' (แพ็กเกจที่ชำระเงิน)'}</label>
                     <div className="mc-actions">
                         <button type="button" className="btn btn-outline btn-sm" onClick={() => setShow(false)} disabled={busy}>ยกเลิก</button>
                         <button type="button" className="btn btn-primary btn-sm" onClick={() => void save()} disabled={busy || !form.from || !form.to}>{busy ? <Loader2 size={14} className="spin" aria-hidden /> : null} บันทึก</button>

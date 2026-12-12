@@ -1,6 +1,8 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin } from './_firebase.js';
-import { effectiveLicense } from '../src/shared/trial.js';
+import { authorize } from './_rbac.js';
+import { ownerLicense } from './_plan-gate.js';
+import { rateLimitBy } from './_abuse-guard.js';
 import { AiError, aiGenerate } from './_ai.js';
 
 import { errorInfo } from '../src/shared/errorInfo.js';
@@ -15,29 +17,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     try {
-        const authHeader = req.headers.authorization;
-        if (!authHeader?.startsWith('Bearer ')) {
-            return res.status(401).json({ error: 'Unauthorized' });
+        // The plan that counts is the OWNER's (a team member's own account is on the free plan). The panel sends the
+        // owner and property it shows; older clients send none, and then the caller is the owner.
+        const body = (req.body ?? {}) as { owner_uid?: unknown; building_id?: unknown };
+        let ownerUid: string;
+        let callerUid: string;
+        if (typeof body.owner_uid === 'string' && body.owner_uid) {
+            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'finance.read' });
+            if (!ctx) return;
+            ownerUid = ctx.ownerUid;
+            callerUid = ctx.uid;
+        } else {
+            const authHeader = req.headers.authorization;
+            if (!authHeader?.startsWith('Bearer ')) {
+                return res.status(401).json({ error: 'Unauthorized' });
+            }
+            callerUid = ownerUid = (await admin.auth().verifyIdToken(authHeader.split('Bearer ')[1])).uid;
         }
-        const token = authHeader.split('Bearer ')[1];
-        const decodedToken = await admin.auth().verifyIdToken(token);
-        const uid = decodedToken.uid;
 
-        const userSnap = await admin.firestore().collection('users').doc(uid).get();
-        if (!userSnap.exists) {
-            return res.status(404).json({ error: 'User not found' });
-        }
-
-        const userData = userSnap.data();
-        const license = effectiveLicense(userData);
-        
-        if (!isPro(license)) {
+        if (!isPro(await ownerLicense(ownerUid))) {
             return res.status(403).json({ error: 'Nong Care AI is available for Pro plan only.' });
+        }
+        // every question is a paid AI call: a person asks at most this many an hour
+        if (!(await rateLimitBy(callerUid, 'nong-care', 60, 3600)).ok) {
+            return res.status(429).json({ error: 'rate_limited', details: 'ถามบ่อยเกินไป กรุณารอสักครู่แล้วลองใหม่' });
         }
 
         const { prompt, context } = req.body;
-        if (!prompt) {
+        if (!prompt || typeof prompt !== 'string') {
             return res.status(400).json({ error: 'Prompt is required' });
+        }
+        // bounded so one call cannot carry an oversized prompt to the AI provider
+        if (prompt.length > 2000 || JSON.stringify(context ?? null).length > 40_000) {
+            return res.status(400).json({ error: 'too_large', details: 'คำถามหรือข้อมูลยาวเกินไป' });
         }
 
         const systemPrompt = `คุณคือ "น้องแคร์" (Nong Care) ผู้ช่วยอัจฉริยะด้านการเงินและภาษีสำหรับเจ้าของหอพัก

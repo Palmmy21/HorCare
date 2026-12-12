@@ -18,6 +18,9 @@ export interface MeterReadResult {
 interface MeterPhotoReaderProps {
     /** ห้องที่กำลังจดมิเตอร์ (เพื่อแสดง label) */
     roomNumber: string;
+    /** the property's owner and the property: the server checks the owner's plan and the caller's meter rights */
+    ownerUid?: string;
+    buildingId?: string;
     /** เรียกเมื่อผู้ใช้ยืนยันค่าที่อ่านได้ */
     onConfirm: (result: MeterReadResult) => void;
     /** เรียกเมื่อปิด modal */
@@ -25,7 +28,7 @@ interface MeterPhotoReaderProps {
 }
 
 // ── API call ──────────────────────────────────────────────────────────────────
-async function callReadMeter(base64: string, mimeType: string): Promise<MeterReadResult> {
+async function callReadMeter(base64: string, mimeType: string, where: { ownerUid?: string; buildingId?: string }): Promise<MeterReadResult> {
     const user = getAuth().currentUser;
     if (!user) throw new Error('กรุณาเข้าสู่ระบบก่อน');
     const token = await user.getIdToken();
@@ -33,7 +36,7 @@ async function callReadMeter(base64: string, mimeType: string): Promise<MeterRea
     const resp = await fetch('/api/read-meter', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({ imageBase64: base64, mimeType }),
+        body: JSON.stringify({ imageBase64: base64, mimeType, owner_uid: where.ownerUid, building_id: where.buildingId }),
     });
 
     const json = await resp.json() as { data?: MeterReadResult; error?: string; message?: string };
@@ -47,7 +50,7 @@ async function callReadMeter(base64: string, mimeType: string): Promise<MeterRea
 }
 
 // ── Component ─────────────────────────────────────────────────────────────────
-export default function MeterPhotoReader({ roomNumber, onConfirm, onClose }: MeterPhotoReaderProps) {
+export default function MeterPhotoReader({ roomNumber, ownerUid, buildingId, onConfirm, onClose }: MeterPhotoReaderProps) {
     const [previewUrl, setPreviewUrl] = useState<string | null>(null);
     const [compressed, setCompressed] = useState<{ base64: string; mimeType: string } | null>(null);
     const [isLoading, setIsLoading] = useState(false);
@@ -89,7 +92,7 @@ export default function MeterPhotoReader({ roomNumber, onConfirm, onClose }: Met
         setError(null);
         setResult(null);
         try {
-            const r = await callReadMeter(compressed.base64, compressed.mimeType);
+            const r = await callReadMeter(compressed.base64, compressed.mimeType, { ownerUid, buildingId });
             setResult(r);
             setEditedReading(r.reading !== null ? r.reading.toString() : '');
         } catch (err: unknown) {
