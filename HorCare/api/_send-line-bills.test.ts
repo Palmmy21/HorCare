@@ -38,6 +38,7 @@ beforeEach(() => {
     lineFails = false;
     delete process.env.APP_URL;
     addAuthUser(OWNER, 'owner@example.com');
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE sends need a paid plan (api/_plan-gate.ts)
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'บ้านสุข', due_day: 5 } });
     seed(`${B}/rooms/r101`, { id: 'r101', room_number: '101', line_user_id: 'U101' });
     seed(`${B}/rooms/r102`, { id: 'r102', room_number: '102', line_user_id: 'U102' });
@@ -46,6 +47,22 @@ beforeEach(() => {
     seed(`${B}/bills/2026-11_r102`, bill('r102', { is_notified: true }));
     seed(`${B}/bills/2026-11_r103`, bill('r103'));
     seed(`${B}/bills/2026-11_r104`, bill('r104', { is_saved: false }));
+});
+
+describe('the plan', () => {
+    it('the free plan and an ended trial cannot send bills on LINE (402); a running trial can', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        const res = await send({ building_id: BLD, bill_id: '2026-11_r101' });
+        expect(res.statusCode).toBe(402);
+        expect(res.body).toMatchObject({ error: 'plan_required' });
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free', trial_until: Date.now() - 1000 });
+        expect((await send({ building_id: BLD, month: '2026-11' })).statusCode).toBe(402);
+        expect(pushed).toEqual([]);
+        expect(read(`${B}/bills/2026-11_r101`)?.is_notified).toBeUndefined();
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free', trial_until: Date.now() + 86_400_000 });
+        expect((await send({ building_id: BLD, bill_id: '2026-11_r101' })).statusCode).toBe(200);
+        expect(pushed.map(p => p.to)).toEqual(['U101']);
+    });
 });
 
 describe('sending one room its bill', () => {
@@ -75,6 +92,7 @@ describe('sending one room its bill', () => {
         expect((await send({ building_id: BLD, bill_id: 'nope' })).statusCode).toBe(404);
         expect((await send({ building_id: BLD, bill_id: '2026-11_r104' })).statusCode).toBe(404);
         addAuthUser('someone-else', 'x@example.com');
+        seed('users/someone-else', { uid: 'someone-else', license: 'monthly_large' }); // a paid owner, so the refusal is the 404 under test
         expect((await send({ building_id: BLD, bill_id: '2026-11_r101' }, 'someone-else')).statusCode).toBe(404);
         expect(pushed).toEqual([]);
     });

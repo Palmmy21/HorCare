@@ -118,7 +118,7 @@ export default function FinesTab({ uid, buildingId, rooms, fines, onAdd, onUpdat
         body: JSON.stringify({ building_id: buildingId, fine_id: fine.id }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to send LINE notification');
+      if (!res.ok) throw new Error(data.message || data.error || 'Failed to send LINE notification');
       toast.success('ส่งแจ้งเตือนผ่าน LINE เรียบร้อยแล้ว');
     } catch (eRaw) {
         const e = errorInfo(eRaw);

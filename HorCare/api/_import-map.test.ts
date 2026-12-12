@@ -27,7 +27,7 @@ beforeEach(() => {
     resetFake(); prompts.length = 0;
     addAuthUser(OWNER, 'o@x.com', 'O');
     addAuthUser('tech', 't@x.com', 'T');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(`users/${OWNER}/buildings/b1`, { id: 'b1' });
     seed(`users/${OWNER}/members/tech`, { uid: 'tech', role: 'technician', permissions: permissionsForRole('technician'), property_ids: ['*'], status: 'active' });
 });
@@ -50,6 +50,13 @@ describe('/api/import-map', () => {
         expect((await call(OWNER)).body.source).toBe('guess');
         aiAnswer = '{"mapping":[null,"tenant_name",null,null]}';
         expect((await call(OWNER)).body.source).toBe('guess');
+    });
+
+    it('on the free plan the AI is not called and the header guess is returned', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        aiAnswer = '{"mapping":["room_number","tenant_name","phone","rent_amount"]}';
+        expect((await call(OWNER)).body.source).toBe('guess');
+        expect(prompts).toEqual([]);
     });
 
     it('needs room.create and sane input', async () => {

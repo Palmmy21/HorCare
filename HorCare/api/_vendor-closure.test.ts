@@ -26,7 +26,7 @@ beforeEach(() => {
     process.env.LINE_CHANNEL_ACCESS_TOKEN = 'tenant-token';
     process.env.LINE_MARKET_CHANNEL_ACCESS_TOKEN = 'market-token';
     addAuthUser(OWNER, 'o@x.com', 'Owner');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { building_type: 'market', bill_customization: { dorm_name: 'ตลาดเช้า' } });
     seed(`${B}/rooms/s1`, { room_number: 'A1', zone: 'โซน A', is_active: true, line_user_id: VENDOR, line_channel: 'market' });

@@ -19,7 +19,7 @@ const inboxOf = (uid: string) => listPaths(`users/${uid}/inbox/`).map(p => read(
 beforeEach(() => {
     resetFake();
     for (const uid of [OWNER, 'mgr', 'acct', 'desk', 'tech', 'maid', 'off', 'elsewhere', 'stranger']) addAuthUser(uid, `${uid}@x.com`, uid);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`users/${OWNER}/buildings/${OTHER_BLD}`, { id: OTHER_BLD });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Dorm A' } });
@@ -162,6 +162,22 @@ describe('the team LINE OA', () => {
         const pushes = fetchMock.mock.calls.map(c => JSON.parse((c as unknown as [string, { body: string }])[1].body));
         expect(pushes).toHaveLength(1);
         expect(pushes[0]).toMatchObject({ to: 'U' + '1'.repeat(32), messages: [{ text: 'งานใหม่ คุณมาลี' }] });
+        vi.unstubAllGlobals();
+        delete process.env.LINE_STAFF_CHANNEL_ACCESS_TOKEN;
+    });
+
+    it('on the free plan nothing goes out on LINE, while the inbox still gets the alert', async () => {
+        const fetchMock = vi.fn(async () => ({ ok: true, status: 200, text: async () => '', headers: new Headers() }));
+        vi.stubGlobal('fetch', fetchMock);
+        process.env.LINE_STAFF_CHANNEL_ACCESS_TOKEN = 'staff-token';
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        seed(`${B}/staff/h1`, { id: 'h1', name: 'มาลี', role: 'housekeeping', active: true, line_user_id: 'U' + '1'.repeat(32) });
+        seed(`owner_line/U${'9'.repeat(32)}`, { owner_uid: OWNER, account_uid: OWNER });
+        seed(`line_groups/C${'8'.repeat(32)}`, { owner_uid: OWNER, kind: 'group', properties: ['*'], alerts: ['maintenance'] });
+        expect(await pushToLineStaff(OWNER, BLD, 'housekeeping', () => ({ type: 'text', text: 'งาน' }))).toBe(0);
+        await raiseAlert({ ownerUid: OWNER, buildingId: BLD, type: 'maintenance', title: 'แจ้งซ่อม', body: 'ห้อง 101', line: true });
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(inboxOf(OWNER)).toHaveLength(1);
         vi.unstubAllGlobals();
         delete process.env.LINE_STAFF_CHANNEL_ACCESS_TOKEN;
     });

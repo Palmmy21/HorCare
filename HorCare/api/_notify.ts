@@ -11,6 +11,7 @@
 import { randomUUID } from 'node:crypto';
 import { db } from './_firebase.js';
 import { linePush, staffLineToken, roomLineToken } from './_line.js';
+import { ownerCanSendLine } from './_plan-gate.js';
 import { portalUrlFor } from './_portal-link.js';
 import type { AlertType } from '../src/shared/alerts.js';
 
@@ -192,6 +193,8 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
                     const token = input.lineUserId ? staffLineToken() : await roomLineToken(recipient);
                     // linePush silently no-ops without a token; don't report that as delivered.
                     if (!token) { channels.line = 'skipped'; continue; }
+                    // a LINE push is a paid-plan feature; the in-app notification above still goes out
+                    if (!(await ownerCanSendLine(input.ownerUid))) { channels.line = 'skipped'; continue; }
                     await linePush(recipient!.line_user_id!, [msg.lineMessage ?? { type: 'text', text: msg.body }], token);
                     channels.line = 'sent';
                 }

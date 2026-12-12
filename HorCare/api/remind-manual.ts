@@ -9,6 +9,7 @@ import { resolveDueDate } from '../src/shared/billDue.js';
 import { errorInfo } from '../src/shared/errorInfo.js';
 import type { MonthlyBill } from '../src/types/index.js';
 import { authorize } from './_rbac.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { SEND_BILLS_PERMISSION } from '../src/shared/permissions.js';
 
 const PUSH_CONCURRENCY = 8;
@@ -46,6 +47,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (!ctx) return;
             uid = ctx.ownerUid;
         }
+        if (!(await requireLinePlan(res, uid))) return;
         const { building_id, month } = bodyData;
         
         if (!building_id || !month) {

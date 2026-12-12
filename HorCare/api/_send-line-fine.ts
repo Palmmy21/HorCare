@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db, admin } from './_firebase.js';
 import { buildFineFlex, linePush, roomLineToken } from './_line.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { invoicePay, loadPayAccount } from './_payment-qr.js';
 import { appBaseUrl } from './_notify.js';
 import { portalLinkFor } from './_portal-link.js';
@@ -36,6 +37,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const idToken = authHeader.split('Bearer ')[1];
         const decodedToken = await admin.auth().verifyIdToken(idToken);
         const uid = decodedToken.uid;
+        if (!(await requireLinePlan(res, uid))) return;
 
         const bodyData = req.body?.data || req.body || {};
         const { building_id, fine_id } = bodyData;

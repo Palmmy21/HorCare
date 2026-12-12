@@ -33,7 +33,7 @@ beforeEach(() => {
     vi.stubGlobal('fetch', fetchMock);
     process.env.LINE_STAFF_CHANNEL_ACCESS_TOKEN = 'staff-token';
     process.env.LINE_STAFF_CHANNEL_SECRET = SECRET;
-    for (const uid of [OWNER, OTHER]) { addAuthUser(uid, `${uid}@x.com`, uid); seed(`users/${uid}`, { uid }); }
+    for (const uid of [OWNER, OTHER]) { addAuthUser(uid, `${uid}@x.com`, uid); seed(`users/${uid}`, { uid, license: 'monthly_large' }); }
     seed(B, { id: BLD });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'Dorm A' } });
     seed(`${B}/bills/b1`, { room_number: '101', month: todayTh().slice(0, 7), total_bill: 4000, payment_status: 'unpaid' });

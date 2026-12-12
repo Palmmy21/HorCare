@@ -28,7 +28,7 @@ beforeEach(() => {
     resetFake(); pushed.length = 0;
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     addAuthUser('tech', 't@x.com', 'Tech');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: BLD, name: 'ตึก A' });
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'หอ A' } });
     seed(`${B}/rooms/r1`, { room_number: '101', line_user_id: LINE });

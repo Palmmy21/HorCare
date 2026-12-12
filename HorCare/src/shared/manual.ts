@@ -404,6 +404,12 @@ export const MANUAL_SECTIONS: ManualSection[] = [
 /** What changed, newest first: shown at the top of the manual so the team sees what is new. */
 export const MANUAL_CHANGES: { date: string; items: string[] }[] = [
   {
+    date: '2026-12-12',
+    items: [
+      'การส่งข้อความทาง LINE (ส่งบิล ทวงบิล ใบเสร็จ ค่าปรับ ประกาศ ตอบแชท ส่งสัญญา แจ้งเตือนทีมและกลุ่ม) ใช้ได้ในแพ็กเกจที่ชำระเงินหรือช่วงทดลองใช้ แพ็กเกจฟรียังได้แจ้งเตือนในแอปและบนมือถือ และยังคิดค่าปรับล่าช้าตามปกติ',
+    ],
+  },
+  {
     date: '2026-12-09',
     items: [
       'แจ้งซ่อม งานแม่บ้าน และสลิปเข้า ขึ้นแจ้งเตือนในแอปทุกครั้ง ทุกอาคาร (ก่อนหน้านี้บางครั้งไม่ขึ้น หรือขึ้นซ้ำรายการเก่า)',

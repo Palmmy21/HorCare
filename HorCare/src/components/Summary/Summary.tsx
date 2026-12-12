@@ -145,7 +145,7 @@ export default function Summary({
             });
 
             const json = await res.json();
-            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.error || `HTTP ${res.status}`);
+            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.message || json?.error || `HTTP ${res.status}`);
             setLineResult(json.data);
             setLineStatus('done');
         } catch (error) {
@@ -178,7 +178,7 @@ export default function Summary({
                 body: JSON.stringify({ owner_uid: uid, building_id: buildingId, bill_id: bill.id }),
             });
             const json = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.error || `HTTP ${res.status}`);
+            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.message || json?.error || `HTTP ${res.status}`);
             if (json.data?.sent) toast.success(`ส่งบิล${unitName ?? 'ห้อง'} ${bill.room_number} ทาง LINE แล้ว`);
             else toast.error(`${unitName ?? 'ห้อง'} ${bill.room_number} ยังไม่ลงทะเบียน LINE จึงยังไม่ได้ส่ง`);
         } catch (error) {
@@ -213,7 +213,7 @@ export default function Summary({
             });
 
             const json = await res.json();
-            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.error || `HTTP ${res.status}`);
+            if (!res.ok) throw new Error(res.status === 403 ? NO_SEND_RIGHT : json?.message || json?.error || `HTTP ${res.status}`);
             setRemindResult(json.data);
             setRemindStatus('done');
         } catch (error) {

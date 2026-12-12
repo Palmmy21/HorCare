@@ -110,18 +110,21 @@ function collectionRef(path: string, filters: Filter[] = []) {
 /** Aggregation queries run since the last reset (tests check a route counts instead of reading). */
 export const aggregateCalls: string[] = [];
 
-/** Every document in a collection with this id, at any depth (only == filters, like the rest of the fake). */
-function collectionGroupRef(id: string, filters: [string, unknown][] = []) {
+/** Every document in a collection with this id, at any depth (== and 'in' filters only). */
+function collectionGroupRef(id: string, filters: [string, string, unknown][] = []) {
     return {
         where: (field: string, op: string, value: unknown) => {
-            if (op !== '==') throw new Error('fake firestore only supports ==');
-            return collectionGroupRef(id, [...filters, [field, value]]);
+            if (op !== '==' && op !== 'in') throw new Error('fake firestore collectionGroup only supports == and in');
+            return collectionGroupRef(id, [...filters, [field, op, value]]);
         },
         get: async () => {
             const docs = [...store.keys()]
                 .filter(p => { const parts = p.split('/'); return parts.length % 2 === 0 && parts[parts.length - 2] === id; })
                 .map(p => snap(p))
-                .filter(s => filters.every(([f, v]) => (s.data() as Data)[f] === v));
+                .filter(s => filters.every(([f, op, v]) => {
+                    const x = (s.data() as Data)[f];
+                    return op === 'in' ? (v as unknown[]).includes(x) : x === v;
+                }));
             return { docs, empty: docs.length === 0, size: docs.length };
         },
     };

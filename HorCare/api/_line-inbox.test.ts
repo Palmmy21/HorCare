@@ -30,7 +30,7 @@ beforeEach(() => {
     addAuthUser('desk', 'd@x.com', 'Desk');
     addAuthUser('tech', 't@x.com', 'Tech');
     addAuthUser('outsider', 'x@x.com');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`${B}/rooms/r101`, { room_number: '101', is_active: true, line_user_id: TENANT });
     seed(`${B}/tenants/r101`, { full_name: 'Somchai' });

@@ -19,7 +19,7 @@ const fetchMock = vi.fn();
 beforeEach(() => {
     resetFake();
     for (const [u, n] of [[OWNER, 'Owner'], ['mgr', 'Mgr'], ['desk', 'Desk'], ['fin', 'Fin'], ['stranger', 'S']]) addAuthUser(u, `${u}@x.com`, n);
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: BLD });
     seed(`users/${OWNER}/buildings/bld-B`, { id: 'bld-B' });
     seed(`${B}/rooms/r1`, { id: 'r1' });
@@ -124,6 +124,16 @@ describe('announcements', () => {
         const recipients = fetchMock.mock.calls.map(c => JSON.parse(c[1].body).to).sort();
         expect(recipients).toEqual([T1, T2]);
         expect(JSON.parse(fetchMock.mock.calls[0][1].body).messages[0].text).toContain('หอทดสอบ');
+    });
+
+    it('on the free plan a LINE send is refused (402) and nothing is stored; posting in the app still works', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
+        const res = await create(OWNER, { send_line: true });
+        expect(res.statusCode).toBe(402);
+        expect(res.body.error).toBe('plan_required');
+        expect(listPaths(`${B}/announcements/`)).toHaveLength(0);
+        expect((await create(OWNER)).statusCode).toBe(200);
+        expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it('counts failures without failing the publish', async () => {

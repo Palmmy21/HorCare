@@ -11,6 +11,7 @@ import { errorInfo } from '../src/shared/errorInfo.js';
 import type { MonthlyBill } from '../src/types/index.js';
 import { autoPostSafe } from './_ledger-auto.js';
 import { authorize } from './_rbac.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { SEND_BILLS_PERMISSION } from '../src/shared/permissions.js';
 
 async function fcmPushToOwner(uid: string, title: string, body: string) {
@@ -67,6 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (!ctx) return;
             uid = ctx.ownerUid;
         }
+        if (!(await requireLinePlan(res, uid))) return;
         const { building_id } = bodyData;
         // bill_id: send that one room's bill (again, if it was sent before) instead of the whole month
         const billId = typeof bodyData.bill_id === 'string' && bodyData.bill_id ? bodyData.bill_id : null;

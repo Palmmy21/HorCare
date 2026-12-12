@@ -3,6 +3,7 @@ import { db, admin } from './_firebase.js';
 import { linePush, buildReceiptFlex, roomLineToken } from './_line.js';
 import type { MonthlyBill } from '../src/types/index.js';
 import { authorize } from './_rbac.js';
+import { ownerCanSendLine } from './_plan-gate.js';
 import { paidConfirmationText } from '../src/shared/tenantBot.js';
 import { portalUrlFor } from './_portal-link.js';
 
@@ -46,6 +47,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const ctx = await authorize(req, res, { ownerUid: bodyData.owner_uid, buildingId: building_id, permission: 'payment.update' });
             if (!ctx) return;
             uid = ctx.ownerUid;
+        }
+        // the payment itself is already recorded; the LINE receipt is a paid-plan extra
+        if (!(await ownerCanSendLine(uid))) {
+            res.status(200).json({ data: { notified: false, reason: 'plan_required' } });
+            return;
         }
 
         // อ่านบิลเพื่อเอาเลขห้อง/ยอด/รอบเดือน — เชื่อข้อมูลใน Firestore ไม่เชื่อ client

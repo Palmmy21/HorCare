@@ -19,6 +19,7 @@ import { authorize, buildingExists } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { notify } from './_notify.js';
 import { linePush, roomLineToken, runPooled } from './_line.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { honeypotTripped, rateLimit, verifyCaptcha } from './_abuse-guard.js';
 import { resolvePortalLink } from './_portal-link.js';
 import {
@@ -143,6 +144,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             res.status(200).json({ ok: true });
             return;
         }
+        if (body.notify_line === true && !(await requireLinePlan(res, owner))) return;
         const input = cleanMarketClosureInput(body as Record<string, unknown>, now);
         if (!input) { res.status(400).json({ error: 'invalid_input' }); return; }
         const closure: MarketClosure = { id: randomUUID(), ...input, status: 'active', created_at: nowIso, created_by: staff!.displayName };

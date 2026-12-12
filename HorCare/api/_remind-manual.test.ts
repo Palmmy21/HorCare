@@ -39,6 +39,7 @@ beforeEach(() => {
     pushed.length = 0;
     delete process.env.APP_URL;
     addAuthUser(OWNER, 'owner@example.com');
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE sends need a paid plan (api/_plan-gate.ts)
     seed(`${B}/data/config`, { bill_customization: { dorm_name: 'บ้านสุข', due_day: 5 } });
     seed(`${B}/rooms/r101`, { id: 'r101', room_number: '101', line_user_id: 'U101' });
     seed(`${B}/rooms/r102`, { id: 'r102', room_number: '102', line_user_id: 'U102' });

@@ -1,6 +1,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db, admin } from './_firebase.js';
 import { linePush, buildBillFlex, thaiMonthLabel, runPooled, roomLineToken } from './_line.js';
+import { lineGate } from './_plan-gate.js';
 import { invoicePay, loadPayAccount } from './_payment-qr.js';
 import { appBaseUrl } from './_notify.js';
 import type { BillLanguage, LateFeeConfig, MonthlyBill } from '../src/types/index.js';
@@ -76,9 +77,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         let reminded = 0, skipped = 0, failed = 0, lateFeesCharged = 0;
 
+        // LINE reminders are a paid-plan feature; late fees are charged on every plan
+        const canSendLine = lineGate();
         for (const [key, bills] of byBuilding) {
             const [uid, bid] = key.split('/');
             const base = `users/${uid}/buildings/${bid}`;
+            const lineAllowed = await canSendLine(uid);
 
             const [cfgSnap, roomsSnap, payAccount] = await Promise.all([
                 db.doc(`${base}/data/config`).get(),
@@ -117,7 +121,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                     console.error(`late fee failed (${billDoc.ref.path}):`, (err as Error).message);
                 }
 
-                const lineUserId = lineByRoom.get(bill.room_id);
+                const lineUserId = lineAllowed ? lineByRoom.get(bill.room_id) : undefined;
                 if (!lineUserId) { skipped++; return; }
 
                 const count = Number(bill.reminder_count) || 0;

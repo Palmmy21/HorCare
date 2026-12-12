@@ -7,6 +7,7 @@
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authorize } from './_rbac.js';
+import { ownerCanUseAi } from './_plan-gate.js';
 import { rateLimitBy } from './_abuse-guard.js';
 import { AiError, aiGenerate, extractJson } from './_ai.js';
 import { cleanMapping, guessMapping, IMPORT_FIELD_LABELS, IMPORT_FIELDS, maskCell, type ColumnMapping } from '../src/shared/importMapping.js';
@@ -34,6 +35,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const guess = guessMapping(headers);
 
     if (!(await rateLimitBy(ctx.uid, 'import-map', 30, 3600)).ok) { res.status(200).json({ mapping: guess, source: 'guess' }); return; }
+    // the AI reading is a Plus-and-above helper, like the meter and parcel readers; every plan still gets the keyword guess
+    if (!(await ownerCanUseAi(ctx.ownerUid))) { res.status(200).json({ mapping: guess, source: 'guess' }); return; }
 
     const fields = IMPORT_FIELDS.map(f => `- ${f}: ${IMPORT_FIELD_LABELS[f]}`).join('\n');
     const prompt = `คุณช่วยจับคู่คอลัมน์ในไฟล์ Excel ของเจ้าของหอพัก/อพาร์ตเมนต์ไทย กับฟิลด์ของระบบ HorCare

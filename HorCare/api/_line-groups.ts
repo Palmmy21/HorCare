@@ -21,6 +21,7 @@ import { authorize } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { rateLimitBy } from './_abuse-guard.js';
 import { lineReply, linePush, staffLineToken } from './_line.js';
+import { ownerCanSendLine, requireLinePlan } from './_plan-gate.js';
 import { appBaseUrl } from './_app-url.js';
 import { figureTexts, propertiesOf } from './_owner-line.js';
 import { ALERT_INFO, type AlertType } from '../src/shared/alerts.js';
@@ -153,6 +154,7 @@ export async function pushToGroups(input: { ownerUid: string; buildingId: string
                 return (g.alerts ?? []).includes(input.type as GroupAlertType) && groupCovers(g.properties, input.buildingId);
             });
         if (!groups.length) return 0;
+        if (!(await ownerCanSendLine(input.ownerUid))) return 0; // group alerts are pushes: paid plans only
         const url = `${appBaseUrl()}${input.url ?? ALERT_INFO[input.type].url}`;
         const msg = say(groupAlertText(input.title, input.body, url));
         await Promise.all(groups.map(async d => {
@@ -175,6 +177,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (ctx.uid !== ctx.ownerUid) { res.status(403).json({ error: 'forbidden' }); return; }
 
     if (body.action === 'code') {
+        if (!(await requireLinePlan(res, ctx.ownerUid))) return;
         let code = 'HCG-';
         for (let i = 0; i < 8; i++) code += ALPHABET[randomInt(ALPHABET.length)];
         const expires = Date.now() + CODE_TTL_MS;

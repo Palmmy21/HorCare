@@ -11,6 +11,7 @@ import { db } from './_firebase.js';
 import { authorize, buildingExists } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { linePush, runPooled, roomLineToken } from './_line.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { resolvePortalLink } from './_portal-link.js';
 import {
     announcementLineText, cleanAnnouncementInput, visibleAnnouncements,
@@ -84,6 +85,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             id: randomUUID(), ...input, status: 'published', line_sent: 0, line_failed: 0,
             created_at: now, created_by: ctx.displayName, updated_at: now,
         };
+        if (body.send_line === true && !(await requireLinePlan(res, ctx.ownerUid))) return;
         if (body.send_line === true) {
             if (!process.env.LINE_CHANNEL_ACCESS_TOKEN && !process.env.LINE_MARKET_CHANNEL_ACCESS_TOKEN) { res.status(503).json({ error: 'line_not_configured', message: 'ยังไม่ได้ตั้งค่า LINE บนเซิร์ฟเวอร์' }); return; }
             // Only tenants linked to THIS property: the LINE account on each of its rooms, once each — a person with

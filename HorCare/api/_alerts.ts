@@ -18,6 +18,7 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomUUID } from 'node:crypto';
 import { admin, db } from './_firebase.js';
 import { linePush, staffLineToken } from './_line.js';
+import { ownerCanSendLine } from './_plan-gate.js';
 import { appBaseUrl } from './_app-url.js';
 import { isRole, permissionsForRole, type Permission } from '../src/shared/permissions.js';
 import {
@@ -144,8 +145,9 @@ export async function raiseAlert(input: AlertInput): Promise<{ recipients: numbe
                 console.error(`[alerts] ${input.type} → ${uid} failed:`, (err as Error).message);
             }
         }));
-        if (input.line && told.length) pushed += await pushToLinkedAdmins(input, told);
-        // the team's LINE groups that asked for this kind (api/_line-groups.ts)
+        // LINE copies are pushes through the HorCare team OA: paid plans only (the inbox and device push stay on every plan)
+        if (input.line && told.length && await ownerCanSendLine(input.ownerUid)) pushed += await pushToLinkedAdmins(input, told);
+        // the team's LINE groups that asked for this kind (api/_line-groups.ts; checks the plan itself)
         const { pushToGroups } = await import('./_line-groups.js');
         pushed += await pushToGroups(input);
     } catch (err) {
@@ -184,6 +186,7 @@ export async function pushToLineStaff(
     try {
         const token = staffLineToken();
         if (!token) return 0;
+        if (!(await ownerCanSendLine(ownerUid))) return 0;
         const staff = (await db.collection(`users/${ownerUid}/buildings/${buildingId}/staff`).get()).docs
             .map(d => d.data() as WorkStaff)
             .filter(s => s.role === role && s.active !== false && !!s.line_user_id);

@@ -25,6 +25,7 @@ import { appBaseUrl } from './_app-url.js';
 import { portalLinkFor, resolvePortalLink, rotatePortalLink, type PortalRoom } from './_portal-link.js';
 import { raiseAlert } from './_alerts.js';
 import { linePush, roomLineToken } from './_line.js';
+import { requireLinePlan } from './_plan-gate.js';
 import { buildContractFlex } from './_contract-line.js';
 import { ownerSignaturePath, parseOwnerSignature } from '../src/shared/ownerSignature.js';
 
@@ -295,6 +296,7 @@ async function contractSend(req: VercelRequest, res: VercelResponse, body: Body)
     }
     const room = roomSnap.data() as { line_user_id?: string; line_channel?: string; room_number?: string };
     if (!room.line_user_id) { res.status(409).json({ error: 'line_not_linked' }); return; }
+    if (!(await requireLinePlan(res, ctx.ownerUid))) return;
     const token = await roomLineToken(room);
     if (!token) { res.status(503).json({ error: 'line_not_configured' }); return; }
 

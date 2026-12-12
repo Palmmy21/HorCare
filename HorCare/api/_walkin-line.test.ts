@@ -41,7 +41,7 @@ beforeEach(() => {
     process.env.VITE_LINE_OA_ID = '@tenant';
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     addAuthUser('mkt', 'm@x.com', 'Market admin');
-    seed(`users/${OWNER}`, { uid: OWNER });
+    seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' }); // LINE pushes and AI need a paid plan (api/_plan-gate.ts)
     seed(B, { id: MKT, building_type: 'market' });
     seed(`${B}/data/config`, { building_type: 'market', bill_customization: { dorm_name: 'ตลาดนัดทดสอบ' } });
     seed(`${B}/rooms/s1`, { room_number: 'A01', zone: 'โซน A', is_active: true });
