@@ -248,4 +248,35 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertFails(getDoc(doc(maid({ hk_owner: 'someone-else' }), `${A}/rooms/r1`)));
         });
     });
+
+    describe('HorCare support grants and imports (server-only)', () => {
+        beforeEach(async () => {
+            await env.withSecurityRulesDisabled(async ctx => {
+                const db = ctx.firestore();
+                await setDoc(doc(db, 'support_grants/g1'), { owner_uid: OWNER, building_ids: ['bA'], scope: 'import', status: 'active', expires_at_ms: 1 });
+                await setDoc(doc(db, 'support_imports/j1'), { owner_uid: OWNER, building_id: 'bA', status: 'completed' });
+                await setDoc(doc(db, 'support_imports/j1/backup/0'), { items: [] });
+            });
+        });
+
+        it('no client, not the owner nor the HorCare admin account, can read, make or change them', async () => {
+            const admin = as('adm', { email: 'horcare.admin@gmail.com', email_verified: true });
+            for (const who of [as(null), as('stranger'), as(OWNER), as('mgr'), admin]) {
+                await assertFails(getDoc(doc(who, 'support_grants/g1')));
+                await assertFails(getDocs(query(collection(who, 'support_grants'), where('owner_uid', '==', OWNER))));
+                await assertFails(setDoc(doc(who, 'support_grants/g2'), { owner_uid: OWNER, building_ids: ['bA', 'bB'], scope: 'import', status: 'active' }));
+                await assertFails(updateDoc(doc(who, 'support_grants/g1'), { expires_at_ms: 9e15 }));
+                await assertFails(getDoc(doc(who, 'support_imports/j1')));
+                await assertFails(getDoc(doc(who, 'support_imports/j1/backup/0')));
+                await assertFails(setDoc(doc(who, 'support_imports/j1/backup/0'), { items: [] }));
+            }
+        });
+
+        it('the HorCare admin account still has no way into an owner\'s rooms or tenants', async () => {
+            const admin = as('adm', { email: 'horcare.admin@gmail.com', email_verified: true });
+            await assertFails(getDoc(doc(admin, `${A}/tenants/r1`)));
+            await assertFails(setDoc(doc(admin, `${A}/rooms/r9`), { room_number: '999' }));
+            await assertFails(updateDoc(doc(admin, `${A}/rooms/r1`), { rent_amount: 1 }));
+        });
+    });
 });

@@ -10,6 +10,7 @@ import {
     Infinity as InfinityIcon, ShieldAlert, RotateCcw, Wrench, ArrowUpDown,
 } from 'lucide-react';
 import { CHECKOUT_AMOUNTS } from '../../shared/plans';
+import SupportImportPanel from './SupportImportPanel';
 
 type AdminUserRow = UserProfile & {
     email_verified?: boolean;
@@ -780,6 +781,8 @@ export default function AdminDashboard() {
                         </ul>
                     )}
                 </section>
+
+                <SupportImportPanel />
             </div>
 
             {selectedUser && (

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-    ShieldCheck, ScrollText, Users, Search, RefreshCw, Loader2, Download, UserPlus, Trash2, Link2,
+    ShieldCheck, ScrollText, Users, Search, RefreshCw, Loader2, Download, UserPlus, Trash2, Link2, LifeBuoy,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
@@ -15,6 +15,8 @@ import {
 import { apiPost, ApiError } from '../../utils/api';
 import { logActivity } from '../../utils/auditLog';
 import LineBindingsTab from './LineBindingsTab';
+import SupportAccessTab from './SupportAccessTab';
+import { SUPPORT_AUDIT_ROLE, SUPPORT_AUDIT_ROLE_TH } from '../../shared/supportAccess';
 import { useSecurityAlerts } from '../../hooks/useSecurityAlerts';
 
 import AdminAccountForm, { ResetPasswordButton, ScopeEditor } from './AdminAccountForm';
@@ -26,7 +28,7 @@ interface SecurityPageProps {
     onSaveConfig: (config: DormConfig) => Promise<void>;
 }
 
-type Tab = 'log' | 'members' | 'line';
+type Tab = 'log' | 'members' | 'line' | 'support';
 const PAGE_SIZE = 300;
 
 function formatValue(v: unknown): string {
@@ -180,7 +182,7 @@ function ActivityLogTab({ ownerUid, buildings }: { ownerUid: string; buildings: 
                         <div key={e.event_id} className="card" style={{ padding: '0.75rem 1rem' }}>
                             <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '0.5rem', fontSize: '0.8125rem' }}>
                                 <span style={{ fontWeight: 700 }}>{e.user_name || e.user_id}</span>
-                                <span style={{ color: 'var(--color-gray-500)' }}>({ROLE_LABELS_TH[e.role as Role] ?? e.role})</span>
+                                <span style={{ color: 'var(--color-gray-500)' }}>({e.role === SUPPORT_AUDIT_ROLE ? SUPPORT_AUDIT_ROLE_TH : ROLE_LABELS_TH[e.role as Role] ?? e.role})</span>
                                 <span style={{ background: 'var(--color-gray-100)', borderRadius: 6, padding: '0.1rem 0.45rem', fontWeight: 700, fontSize: '0.72rem' }}>
                                     {AUDIT_ACTION_LABELS_TH[e.action] ?? e.action}
                                 </span>
@@ -362,6 +364,7 @@ export default function SecurityPage(props: SecurityPageProps) {
         { id: 'log', label: 'ประวัติการใช้งาน', icon: ScrollText },
         { id: 'members', label: 'สมาชิกและสิทธิ์', icon: Users },
         { id: 'line', label: openCount > 0 ? `การผูก LINE (${openCount})` : 'การผูก LINE', icon: Link2 },
+        { id: 'support', label: 'สิทธิ์ทีมงาน HorCare', icon: LifeBuoy },
     ];
     return (
         <div>
@@ -373,7 +376,7 @@ export default function SecurityPage(props: SecurityPageProps) {
                     <p className="page-subtitle">ตรวจสอบว่าใครทำอะไร และกำหนดสิทธิ์ของทีมงาน</p>
                 </div>
             </div>
-            <div style={{ display: 'inline-flex', background: 'var(--color-gray-100)', borderRadius: 'var(--radius-md)', padding: 3, gap: 3, marginBottom: '1rem' }}>
+            <div style={{ display: 'inline-flex', flexWrap: 'wrap', background: 'var(--color-gray-100)', borderRadius: 'var(--radius-md)', padding: 3, gap: 3, marginBottom: '1rem' }}>
                 {tabs.map(t => (
                     <button
                         key={t.id} onClick={() => setTab(t.id)} aria-pressed={tab === t.id}
@@ -392,6 +395,7 @@ export default function SecurityPage(props: SecurityPageProps) {
             {tab === 'log' && <ActivityLogTab ownerUid={props.ownerUid} buildings={props.buildings} />}
             {tab === 'members' && <MembersTab {...props} />}
             {tab === 'line' && <LineBindingsTab ownerUid={props.ownerUid} buildings={props.buildings} />}
+            {tab === 'support' && <SupportAccessTab ownerUid={props.ownerUid} buildings={props.buildings} />}
         </div>
     );
 }

@@ -533,6 +533,16 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
+    // ── HorCare staff importing for an owner, with the owner's consent ──
+    // Grants, import jobs and the copies kept for undoing an import: server-only (api/_support-access.ts), so no
+    // client can make, widen, extend or read a grant, or touch the copies. The owner sees them through that route.
+    match /support_grants/{grantId} {
+      allow read, write: if false;
+    }
+    match /support_imports/{importId}/{document=**} {
+      allow read, write: if false;
+    }
+
     // ── Deny all other paths ─────────────────────────────────────────────
     match /{document=**} {
       allow read, write: if false;
