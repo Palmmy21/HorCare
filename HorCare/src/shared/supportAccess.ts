@@ -1,7 +1,7 @@
 // HorCare staff importing a customer's data FOR them — only with the owner's explicit, time-limited consent.
 //
-// The owner grants the HorCare support account access to chosen properties, for importing rooms and tenants only,
-// for 1, 3 or 7 days, and can take it back at any time. The server (api/_support-access.ts) checks the grant again
+// The owner grants the HorCare support account access to chosen properties, for the jobs they tick (importing rooms
+// and tenants, editing them, opening new branches), for 1, 3 or 7 days, and can take it back at any time. The server (api/_support-access.ts) checks the grant again
 // before every batch it writes, keeps a copy of every room and tenant it is about to change, records each step in the
 // owner's own activity log, tells the owner on LINE, and lets the owner undo an import for 7 days.
 //
@@ -10,7 +10,7 @@ import { IMPORT_FIELDS, parsePhone, parseSheetDate, type ImportRecord } from './
 import { UNIT_CATEGORIES, type UnitCategory } from './unitCategory.js';
 
 /** Bump when the wording below changes: the owner accepts one version, and the server refuses an older one. */
-export const SUPPORT_POLICY_VERSION = '2026-12-14';
+export const SUPPORT_POLICY_VERSION = '2026-12-15';
 export const SUPPORT_GRANT_HOURS = [24, 72, 168] as const;
 export type SupportGrantHours = (typeof SUPPORT_GRANT_HOURS)[number];
 export const SUPPORT_ROLLBACK_DAYS = 7;
@@ -21,11 +21,25 @@ export const SUPPORT_AUDIT_ROLE_TH = 'ทีมงาน HorCare';
 
 export const SUPPORT_GRANT_HOURS_TH: Record<SupportGrantHours, string> = { 24: '1 วัน', 72: '3 วัน', 168: '7 วัน' };
 
+/** What a grant may be used for. A grant made before scopes existed is import only. */
+export const SUPPORT_SCOPES = ['import', 'edit', 'create_property'] as const;
+export type SupportScope = (typeof SUPPORT_SCOPES)[number];
+export const SUPPORT_SCOPE_TH: Record<SupportScope, string> = {
+    import: 'นำเข้าห้องและผู้เช่าจากไฟล์',
+    edit: 'แก้ข้อมูลห้องและผู้เช่า',
+    create_property: 'สร้างสาขาใหม่',
+};
+/** How many new branches one grant may open, at most (the plan's own branch limit applies too). */
+export const SUPPORT_MAX_NEW_PROPERTIES = 5;
+/** Rooms one edit call may change. */
+export const SUPPORT_MAX_EDITS = 200;
+
 /** What the owner reads and accepts before granting. */
 export const SUPPORT_POLICY_TH: readonly string[] = [
-    'ทีมงาน HorCare นำเข้าข้อมูลห้องและผู้เช่าได้เฉพาะที่พักที่คุณเลือก และทำอย่างอื่นไม่ได้ (ไม่เห็นเงิน บิล หรือแชท)',
+    'ทีมงาน HorCare ทำได้เฉพาะงานที่คุณติ๊ก ในที่พักที่คุณเลือก (และสาขาที่ทีมงานสร้างให้) ไม่เห็นและแก้ไม่ได้เรื่องเงิน บิล แชท หรือการผูก LINE',
+    'ทีมงานไม่ใช้รหัสผ่านของคุณ และไม่ลบห้องหรือสาขาที่คุณสร้างเอง',
     'สิทธิ์หมดอายุเองตามเวลาที่คุณเลือก และคุณกดยกเลิกได้ทุกเมื่อ ระบบหยุดงานที่กำลังทำทันที',
-    'ทุกครั้งที่นำเข้า ระบบเก็บสำเนาข้อมูลเดิมไว้ก่อน และคุณกดคืนข้อมูลได้ภายใน 7 วัน',
+    'ทุกครั้งที่นำเข้าหรือแก้ไข ระบบเก็บสำเนาข้อมูลเดิมไว้ก่อน และคุณกดคืนข้อมูลได้ภายใน 7 วัน',
     'ทุกขั้นตอนบันทึกในประวัติการใช้งานของคุณ และแจ้งคุณทาง LINE',
     'ไม่นำเข้าเลขบัตรประชาชนหรือพาสปอร์ต',
 ];
@@ -39,7 +53,13 @@ export interface SupportGrant {
     owner_name: string;
     building_ids: string[];
     building_names: Record<string, string>;
+    /** Legacy single scope, always 'import'; `scopes` is what counts when present. */
     scope: 'import';
+    scopes?: SupportScope[];
+    /** With 'create_property': how many new branches this grant may open, and the ones it has opened. */
+    max_new_properties?: number;
+    properties_reserved?: number;
+    created_property_ids?: string[];
     status: SupportGrantStatus;
     hours: SupportGrantHours;
     created_at: string;
@@ -55,8 +75,14 @@ export interface SupportGrant {
 
 export type SupportImportStatus = 'running' | 'completed' | 'stopped' | 'failed' | 'rolling_back' | 'rolled_back';
 
+export type SupportJobKind = 'import' | 'edit' | 'create_property';
+
 export interface SupportImportJob {
     id: string;
+    /** Missing on jobs made before edits and new branches existed: those are imports. */
+    kind?: SupportJobKind;
+    /** With kind 'create_property': the branch it opened (undoing the job removes it while it is still empty). */
+    created_property_id?: string | null;
     owner_uid: string;
     building_id: string;
     building_name: string;
@@ -86,8 +112,29 @@ export function grantStatusAt(grant: Pick<SupportGrant, 'status' | 'expires_at_m
     return grant.status;
 }
 
-export function grantCovers(grant: Pick<SupportGrant, 'status' | 'expires_at_ms' | 'building_ids' | 'scope'>, buildingId: string, nowMs: number): boolean {
-    return grantStatusAt(grant, nowMs) === 'active' && grant.scope === 'import' && grant.building_ids.includes(buildingId);
+export function grantScopes(grant: Pick<SupportGrant, 'scope' | 'scopes'>): SupportScope[] {
+    return Array.isArray(grant.scopes) && grant.scopes.length ? grant.scopes : [grant.scope];
+}
+
+type GrantView = Pick<SupportGrant, 'status' | 'expires_at_ms' | 'building_ids' | 'scope' | 'scopes'>;
+
+/** Live, and allows this job on this property. With no scope given, any job counts (reading, undoing). */
+export function grantCovers(grant: GrantView, buildingId: string, nowMs: number, scope?: SupportScope): boolean {
+    if (grantStatusAt(grant, nowMs) !== 'active' || !grant.building_ids.includes(buildingId)) return false;
+    return scope ? grantScopes(grant).includes(scope) : true;
+}
+
+/** Live, allows new branches, and has one left. */
+export function grantAllowsNewProperty(grant: GrantView & Pick<SupportGrant, 'max_new_properties' | 'properties_reserved'>, nowMs: number): boolean {
+    return grantStatusAt(grant, nowMs) === 'active' && grantScopes(grant).includes('create_property')
+        && (grant.properties_reserved ?? 0) < (grant.max_new_properties ?? 0);
+}
+
+export function cleanScopes(raw: unknown): SupportScope[] | null {
+    if (raw === undefined) return ['import'];
+    if (!Array.isArray(raw) || raw.length === 0) return null;
+    const out = [...new Set(raw)];
+    return out.every(s => (SUPPORT_SCOPES as readonly unknown[]).includes(s)) ? out as SupportScope[] : null;
 }
 
 export function isGrantHours(v: unknown): v is SupportGrantHours {
@@ -190,4 +237,69 @@ export function planSupportImport(
         if (r.tenant && !roomsWithTenant.has(roomId)) plan.tenants.push(r);
     }
     return plan;
+}
+
+// ── edits ────────────────────────────────────────────────────────────────────
+
+export interface SupportEdit { room_id: string; room: Record<string, unknown>; tenant: ImportRecord['tenant'] | null }
+
+/**
+ * Edits sent by the admin (or, later, an agent) → clean edits, or why they were refused. Each edit names a room by its
+ * id and may set the import's room fields and the tenant's name, phone and dates; nothing else can be written, the
+ * same way as an import (cleanSupportRecords checks every value).
+ */
+export function cleanSupportEdits(raw: unknown): { edits: SupportEdit[] } | { error: string } {
+    if (!Array.isArray(raw) || raw.length === 0) return { error: 'no_edits' };
+    if (raw.length > SUPPORT_MAX_EDITS) return { error: 'too_many' };
+    const edits: SupportEdit[] = [];
+    const seen = new Set<string>();
+    for (const [i, e] of raw.entries()) {
+        if (!e || typeof e !== 'object' || Array.isArray(e)) return { error: `bad_edit:${i}` };
+        const o = e as Record<string, unknown>;
+        const roomId = str(o.room_id, 80);
+        if (!roomId || roomId.includes('/') || seen.has(roomId)) return { error: `bad_edit:${i}` };
+        seen.add(roomId);
+        const fields = o.room && typeof o.room === 'object' && !Array.isArray(o.room) ? o.room as Record<string, unknown> : {};
+        if (Object.keys(fields).some(k => !(SUPPORT_ROOM_FIELDS as readonly string[]).includes(k))) return { error: `bad_field:${i}` };
+        const checked = cleanSupportRecords([{ ...fields, room_number: 'x', ...(o.tenant != null ? { tenant: o.tenant } : {}) }], 1);
+        if ('error' in checked) return { error: `bad_edit:${i}` };
+        const rec = checked.records[0];
+        const room = roomFieldsOf(rec);
+        if (!Object.keys(room).length && !rec.tenant) return { error: `empty_edit:${i}` };
+        edits.push({ room_id: roomId, room, tenant: rec.tenant ?? null });
+    }
+    return { edits };
+}
+
+// ── new branches ─────────────────────────────────────────────────────────────
+
+export const SUPPORT_BUILDING_TYPES = ['dormitory', 'apartment', 'condo', 'house', 'commercial', 'resort', 'hotel', 'office', 'market', 'other'] as const;
+
+/**
+ * A new branch's name and starting settings → the config the owner's own "add branch" would have saved, or null.
+ * Only the starting rent, utility rates and due day can be set; the owner fills in the rest.
+ */
+export function cleanNewProperty(raw: unknown): { name: string; config: Record<string, unknown> } | null {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const o = raw as Record<string, unknown>;
+    const name = str(o.name, 80);
+    if (!name) return null;
+    const type = o.building_type === undefined ? 'dormitory' : o.building_type;
+    if (!(SUPPORT_BUILDING_TYPES as readonly unknown[]).includes(type)) return null;
+    const num = (v: unknown, dflt: number, max: number) => (v === undefined ? dflt : typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= max ? v : NaN);
+    const rent = num(o.room_rent, 3500, 1e7);
+    const elec = num(o.electricity_rate, 8, 1000);
+    const water = num(o.water_unit_rate, 18, 1000);
+    const due = num(o.due_day, 5, 28);
+    if ([rent, elec, water, due].some(Number.isNaN) || !Number.isInteger(due) || due < 1) return null;
+    return {
+        name,
+        config: {
+            building_type: type, electricity_rate: elec, water_config: { type: 'normal', unit_rate: water }, room_rent: rent,
+            bill_customization: {
+                dorm_name: name, dorm_address: '', dorm_phone: '', footer_text: 'กรุณาชำระภายในวันที่กำหนด ขอบคุณครับ',
+                due_day: due, default_language: 'th', bilingual_mode: false, secondary_language: 'en',
+            },
+        },
+    };
 }

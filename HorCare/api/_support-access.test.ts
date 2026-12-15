@@ -247,3 +247,99 @@ it('new rooms start on the same rent cycle as in the app', async () => {
         }
     }
 });
+
+describe('jobs the owner ticks: new branches, edits, reading', () => {
+    const full = (over: Record<string, unknown> = {}) =>
+        grant({ scopes: ['import', 'edit', 'create_property'], max_new_properties: 2, single_use: false, ...over });
+    const newBranch = (grantId: string, rid: string, property: Record<string, unknown> = { name: 'สาขา 3', room_rent: 4200 }) =>
+        call({ action: 'create_property', grant_id: grantId, property, request_id: rid }, ADMIN);
+    const edit = (grantId: string, edits: unknown, rid = 'edit-0000001', building = BLD) =>
+        call({ action: 'edit', grant_id: grantId, building_id: building, edits, request_id: rid }, ADMIN);
+
+    it('a grant made before scopes existed, or with none given, is import only', async () => {
+        const id = (await grant()).body.grant.id;
+        expect((read(`support_grants/${id}`) as any).scopes).toEqual(['import']);
+        expect((await edit(id, [{ room_id: 'room_old', room: { rent_amount: 1 } }])).body.error).toBe('no_active_grant');
+        expect((await newBranch(id, 'nb-0000001')).body.error).toBe('no_active_grant');
+        expect((await grant({ scopes: ['delete_everything'] })).body.error).toBe('invalid_scopes');
+        expect((await grant({ scopes: ['create_property'] })).body.error).toBe('invalid_new_properties');
+        expect((await grant({ scopes: ['create_property'], max_new_properties: 99 })).body.error).toBe('invalid_new_properties');
+        // a grant only for new branches may name no existing property
+        expect((await grant({ scopes: ['create_property'], max_new_properties: 1, building_ids: [] })).statusCode).toBe(200);
+        expect((await grant({ building_ids: [] })).body.error).toBe('invalid_properties');
+    });
+
+    it('opens a new branch within the grant and the plan, which the same grant can then fill in and undo', async () => {
+        const id = (await full()).body.grant.id;
+        pushed.length = 0;
+        const r = await newBranch(id, 'nb-0000001');
+        expect(r.statusCode).toBe(200);
+        const bid = r.body.building.id;
+        expect(read(`users/${OWNER}/buildings/${bid}`)).toMatchObject({ name: 'สาขา 3', created_by: 'horcare_support', support_grant_id: id });
+        expect(read(`users/${OWNER}/buildings/${bid}/data/config`)).toMatchObject({ room_rent: 4200, electricity_rate: 8, bill_customization: { dorm_name: 'สาขา 3', due_day: 5 } });
+        const g = read(`support_grants/${id}`) as any;
+        expect(g.building_ids).toContain(bid);
+        expect(g.created_property_ids).toEqual([bid]);
+        expect(pushed).toHaveLength(1);
+        expect(pushed[0].text).toContain('สาขา 3');
+        // the same request again does nothing more
+        expect((await newBranch(id, 'nb-0000001')).body.error).toBe('already_done');
+
+        // the plan (Pro: 3 branches) has room for one more only: the refusal gives the grant's place back
+        const second = await newBranch(id, 'nb-0000002', { name: 'สาขา 4' });
+        expect(second.statusCode).toBe(402);
+        expect((read(`support_grants/${id}`) as any).properties_reserved).toBe(1);
+
+        // fill it in, then the undo of the branch waits until the import is undone
+        const imp = await importAs(id, { building_id: bid, request_id: 'req-into-new' });
+        expect(imp.statusCode).toBe(200);
+        const branchJob = r.body.import.id;
+        expect((await call({ action: 'rollback', import_id: branchJob }, OWNER)).body.error).toBe('property_not_empty');
+        expect((await call({ action: 'rollback', import_id: imp.body.import.id }, ADMIN)).statusCode).toBe(200);
+        expect((await call({ action: 'rollback', import_id: branchJob }, ADMIN)).statusCode).toBe(200);
+        expect(read(`users/${OWNER}/buildings/${bid}`)).toBeUndefined();
+        expect((read(`support_grants/${id}`) as any).building_ids).not.toContain(bid);
+    });
+
+    it('stops at the number of branches the owner allowed', async () => {
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'yearly_business' });
+        const id = (await full({ max_new_properties: 1 })).body.grant.id;
+        expect((await newBranch(id, 'nb-0000001')).statusCode).toBe(200);
+        expect((await newBranch(id, 'nb-0000002', { name: 'อีกสาขา' })).body.error).toBe('no_active_grant');
+        expect((await newBranch(id, 'nb-0000003', { name: '' })).body.error).toBe('invalid_property');
+    });
+
+    it('edits only room and tenant fields, keeps a copy, and the owner can undo it', async () => {
+        const id = (await full()).body.grant.id;
+        expect((await edit(id, [{ room_id: 'room_old', room: { line_user_id: 'U-x' } }])).body.error).toBe('invalid_edits');
+        expect((await edit(id, [{ room_id: 'room_old', room: { rent_amount: -5 } }])).body.error).toBe('invalid_edits');
+        expect((await edit(id, [{ room_id: 'nope', room: { rent_amount: 1 } }])).body.error).toBe('room_not_found');
+        expect((await edit(id, [{ room_id: 'room_old', room: { rent_amount: 1 } }], 'e-1', OTHER_BLD)).body.error).toBe('no_active_grant');
+
+        pushed.length = 0;
+        const r = await edit(id, [{ room_id: 'room_old', room: { rent_amount: 5200 }, tenant: { full_name: 'ผู้เช่าใหม่', phone: '0811111111' } }]);
+        expect(r.statusCode).toBe(200);
+        expect(read(`${B}/rooms/room_old`)).toMatchObject({ rent_amount: 5200, note: 'owner note', current_meter_elec: 100 });
+        expect(read(`${B}/tenants/room_old`)).toMatchObject({ full_name: 'ผู้เช่าใหม่', phone: '0811111111' });
+        expect(pushed).toHaveLength(1);
+        const logs = listPaths(`users/${OWNER}/audit_logs`).map(p => read(p) as any);
+        expect(logs.some(l => l.action === 'UPDATE' && l.role === 'horcare_support')).toBe(true);
+
+        // the owner changes something else meanwhile; the undo puts back only what the edit wrote
+        seed(`${B}/rooms/room_old`, { ...(read(`${B}/rooms/room_old`) as object), note: 'later note' });
+        expect((await call({ action: 'rollback', import_id: r.body.import.id }, OWNER)).statusCode).toBe(200);
+        expect(read(`${B}/rooms/room_old`)).toMatchObject({ rent_amount: 4800, note: 'later note' });
+        expect(read(`${B}/tenants/room_old`)).toMatchObject({ full_name: 'ผู้เช่าเดิม', phone: '0899999999' });
+    });
+
+    it('reads rooms without LINE links, and logs the read', async () => {
+        seed(`${B}/rooms/room_old`, { ...(read(`${B}/rooms/room_old`) as object), line_user_id: 'U-tenant' });
+        const id = (await full()).body.grant.id;
+        expect((await call({ action: 'read_property', grant_id: id, building_id: BLD }, 'stranger')).statusCode).toBe(403);
+        const r = await call({ action: 'read_property', grant_id: id, building_id: BLD }, ADMIN);
+        expect(r.statusCode).toBe(200);
+        expect(r.body.rooms).toEqual([expect.objectContaining({ id: 'room_old', room_number: '201', rent_amount: 4800, tenant: expect.objectContaining({ full_name: 'ผู้เช่าเดิม' }) })]);
+        expect(JSON.stringify(r.body)).not.toContain('U-tenant');
+        expect(listPaths(`users/${OWNER}/audit_logs`).map(p => (read(p) as any).action)).toContain('VIEW');
+    });
+});

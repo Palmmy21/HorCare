@@ -67,6 +67,42 @@ async function migrateLegacy(ownerUid: string, buildingId: string): Promise<bool
     return true;
 }
 
+export interface NewBuilding { id: string; name: string; created_at: string; order: number; building_type: string }
+
+/**
+ * A new property for this owner, within the plan's branch limit. Shared by the owner's own "add branch" and by
+ * HorCare staff creating one under the owner's grant (api/_support-access.ts), so both meet the same checks.
+ * `extra` is stored on the property document (e.g. who made it).
+ */
+export async function createBuildingFor(
+    ownerUid: string, rawName: unknown, rawConfig: unknown, extra: Record<string, unknown> = {},
+): Promise<{ building: NewBuilding } | { error: string; status: number; body: Record<string, unknown> }> {
+    const name = typeof rawName === 'string' ? rawName.trim() : '';
+    if (!name || name.length > MAX_NAME) return { error: 'invalid_input', status: 400, body: { error: 'invalid_input' } };
+    const col = db.collection(`users/${ownerUid}/buildings`);
+    const count = (await col.get()).size;
+    const license = await ownerLicense(ownerUid);
+    const max = maxBuildingsFor(license);
+    if (count >= max) {
+        return {
+            error: 'building_limit', status: 402, body: {
+                error: 'building_limit', max, existing: count,
+                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} สาขา${max === 1 ? ' อัปเกรดเป็น HorCare Pro เพื่อเพิ่มได้ถึง 3 สาขา' : ' อัปเกรดเป็น Business เพื่อเพิ่มสาขาได้ไม่จำกัด'}`,
+            },
+        };
+    }
+    const config = rawConfig && typeof rawConfig === 'object' && !Array.isArray(rawConfig) ? JSON.parse(JSON.stringify(rawConfig)) as Record<string, unknown> : null;
+    if (config && JSON.stringify(config).length > 50_000) return { error: 'invalid_input', status: 400, body: { error: 'invalid_input' } };
+    const id = newId('building');
+    const building: NewBuilding = {
+        id, name, created_at: new Date().toISOString(), order: count,
+        building_type: typeof config?.building_type === 'string' ? config.building_type : 'dormitory',
+    };
+    await col.doc(id).set({ ...building, ...extra });
+    if (config) await db.doc(`users/${ownerUid}/buildings/${id}/data/config`).set(config);
+    return { building };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'method_not_allowed' }); return; }
     const body = (req.body ?? {}) as { action?: unknown; owner_uid?: unknown; building_id?: unknown; rooms?: unknown; name?: unknown; config?: unknown };
@@ -126,27 +162,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return;
         }
 
-        const name = typeof body.name === 'string' ? body.name.trim() : '';
-        if (!name || name.length > MAX_NAME) { res.status(400).json({ error: 'invalid_input' }); return; }
-        const license = await ownerLicense(ctx.ownerUid);
-        const max = maxBuildingsFor(license);
-        if (count >= max) {
-            res.status(402).json({
-                error: 'building_limit', max, existing: count,
-                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} สาขา${max === 1 ? ' อัปเกรดเป็น HorCare Pro เพื่อเพิ่มได้ถึง 3 สาขา' : ' อัปเกรดเป็น Business เพื่อเพิ่มสาขาได้ไม่จำกัด'}`,
-            });
-            return;
-        }
-        const config = body.config && typeof body.config === 'object' && !Array.isArray(body.config) ? JSON.parse(JSON.stringify(body.config)) as Record<string, unknown> : null;
-        if (config && JSON.stringify(config).length > 50_000) { res.status(400).json({ error: 'invalid_input' }); return; }
-        const id = newId('building');
-        const building = {
-            id, name, created_at: new Date().toISOString(), order: count,
-            building_type: typeof config?.building_type === 'string' ? config.building_type : 'dormitory',
-        };
-        await col.doc(id).set(building);
-        if (config) await db.doc(`users/${ctx.ownerUid}/buildings/${id}/data/config`).set(config);
-        res.status(200).json({ building });
+        const made = await createBuildingFor(ctx.ownerUid, body.name, body.config);
+        if ('error' in made) { res.status(made.status).json(made.body); return; }
+        res.status(200).json({ building: made.building });
         return;
     }
 

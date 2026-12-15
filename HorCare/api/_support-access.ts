@@ -1,14 +1,16 @@
 /**
  * /api/support-access — HorCare staff importing rooms and tenants FOR an owner, only with the owner's consent.
  *
- * The owner (only the owner, never a member) grants the support account access to chosen properties, for importing
- * only, for 1, 3 or 7 days (src/shared/supportAccess.ts has the policy they accept). Every admin call is checked four
- * ways before anything is read or written:
+ * The owner (only the owner, never a member) grants the support account access to chosen properties, for the jobs
+ * they tick (import, edit, create_property), for 1, 3 or 7 days (src/shared/supportAccess.ts has the policy they
+ * accept). Every admin call is checked four ways before anything is read or written:
  *   1. the caller is the HorCare admin account (ADMIN_EMAIL, verified email, a sign-in from the last 12 hours, not
  *      revoked; SUPPORT_ADMIN_UIDS, when set, narrows it to those uids)
- *   2. an active grant from that owner covers the property
- *   3. the grant's scope is import, and only the room and tenant fields of the owner's own import are accepted
- *   4. the grant is read again before every batch, so a revoke stops an import half-way
+ *   2. an active grant from that owner covers the property and allows this job
+ *   3. only the room and tenant fields of the owner's own import are accepted (no money, bills, chats or LINE links)
+ *   4. the grant is read again before every write, so a revoke stops an import half-way
+ * A grant with create_property may open up to its number of new branches (within the plan's limit); each new branch
+ * joins the grant, so the same grant can then fill it in. Undoing that job removes the branch while it is empty.
  * Before writing, the rooms and tenant profiles about to change are copied to support_imports/{job}/backup, and the
  * owner (or the admin, while the grant lasts) can undo the import for 7 days. Every step goes into the owner's
  * activity log (users/{owner}/audit_logs) and to the owner on LINE and as a push.
@@ -16,8 +18,8 @@
  * Grants and imports live in the top-level support_grants and support_imports collections, which the Firestore rules
  * close to every client: only this route reads and writes them.
  *
- *   owner:  owner_list | grant | revoke | rollback        { owner_uid, … }
- *   admin:  admin_list | import | rollback                 { owner_uid, … }
+ *   owner:  owner_list | grant | revoke | rollback                                          { owner_uid, … }
+ *   admin:  admin_list | read_property | import | edit | create_property | rollback         { owner_uid, … }
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -30,11 +32,13 @@ import { ownerLicense } from './_plan-gate.js';
 import { ADMIN_EMAIL } from '../src/shared/admin.js';
 import { maxRoomsFor } from '../src/shared/plans.js';
 import { MAX_BULK_ROOMS } from '../src/utils/bulkRooms.js';
+import { createBuildingFor } from './_inventory.js';
 import type { DormConfig } from '../src/types/index.js';
 import {
-    canRollback, cleanSupportRecords, grantCovers, grantStatusAt, isGrantHours, planSupportImport, roomFieldsOf,
-    SUPPORT_AUDIT_ROLE, SUPPORT_AUDIT_ROLE_TH, SUPPORT_GRANT_HOURS_TH, SUPPORT_MAX_PROPERTIES, SUPPORT_POLICY_VERSION,
-    type SupportGrant, type SupportImportJob,
+    canRollback, cleanNewProperty, cleanScopes, cleanSupportEdits, cleanSupportRecords, grantAllowsNewProperty, grantCovers,
+    grantStatusAt, isGrantHours, planSupportImport, roomFieldsOf,
+    SUPPORT_AUDIT_ROLE, SUPPORT_AUDIT_ROLE_TH, SUPPORT_GRANT_HOURS_TH, SUPPORT_MAX_NEW_PROPERTIES, SUPPORT_MAX_PROPERTIES,
+    SUPPORT_POLICY_VERSION, SUPPORT_ROOM_FIELDS, SUPPORT_SCOPE_TH, type SupportGrant, type SupportImportJob, type SupportScope,
 } from '../src/shared/supportAccess.js';
 
 export const config = { maxDuration: 60 };
@@ -117,10 +121,10 @@ async function readGrant(grantId: string): Promise<SupportGrant | null> {
     return snap.exists ? (snap.data() as SupportGrant) : null;
 }
 
-/** The grant, if it is still active and covers this property for this owner. */
-async function liveGrant(grantId: string, ownerUid: string, buildingId: string): Promise<SupportGrant | null> {
+/** The grant, if it is still active, covers this property for this owner, and allows this job. */
+async function liveGrant(grantId: string, ownerUid: string, buildingId: string, scope: SupportScope = 'import'): Promise<SupportGrant | null> {
     const g = await readGrant(grantId);
-    return g && g.owner_uid === ownerUid && grantCovers(g, buildingId, Date.now()) ? g : null;
+    return g && g.owner_uid === ownerUid && grantCovers(g, buildingId, Date.now(), scope) ? g : null;
 }
 
 async function grant(req: VercelRequest, res: VercelResponse, body: Record<string, unknown>) {
@@ -130,8 +134,16 @@ async function grant(req: VercelRequest, res: VercelResponse, body: Record<strin
         res.status(400).json({ error: 'policy_not_accepted' }); return;
     }
     if (!isGrantHours(body.hours)) { res.status(400).json({ error: 'invalid_hours' }); return; }
+    const scopes = cleanScopes(body.scopes);
+    if (!scopes) { res.status(400).json({ error: 'invalid_scopes' }); return; }
+    const newProps = scopes.includes('create_property') ? body.max_new_properties : 0;
+    if (typeof newProps !== 'number' || !Number.isInteger(newProps) || newProps < 0 || newProps > SUPPORT_MAX_NEW_PROPERTIES
+        || (scopes.includes('create_property') && newProps < 1)) {
+        res.status(400).json({ error: 'invalid_new_properties' }); return;
+    }
     const ids = Array.isArray(body.building_ids) ? [...new Set(body.building_ids)] : [];
-    if (ids.length === 0 || ids.length > SUPPORT_MAX_PROPERTIES || !ids.every(id => typeof id === 'string' && id && !id.includes('/'))) {
+    // a grant only for new branches may name no existing property
+    if ((ids.length === 0 && newProps === 0) || ids.length > SUPPORT_MAX_PROPERTIES || !ids.every(id => typeof id === 'string' && id && !id.includes('/'))) {
         res.status(400).json({ error: 'invalid_properties' }); return;
     }
     const buildingIds = ids as string[];
@@ -148,6 +160,10 @@ async function grant(req: VercelRequest, res: VercelResponse, body: Record<strin
         building_ids: buildingIds,
         building_names: Object.fromEntries(snaps.map((s, i) => [buildingIds[i], str(s.data()?.name) || buildingIds[i]])),
         scope: 'import',
+        scopes,
+        max_new_properties: newProps,
+        properties_reserved: 0,
+        created_property_ids: [],
         status: 'active',
         hours: body.hours,
         created_at: new Date(now).toISOString(),
@@ -158,15 +174,16 @@ async function grant(req: VercelRequest, res: VercelResponse, body: Record<strin
         note: note || null,
     };
     await db.doc(`${GRANTS}/${g.id}`).set(g);
-    const names = buildingIds.map(id => g.building_names[id]).join(', ');
+    const names = [...buildingIds.map(id => g.building_names[id]), ...(newProps ? [`สาขาใหม่ไม่เกิน ${newProps} แห่ง`] : [])].join(', ');
+    const jobs = scopes.map(sc => SUPPORT_SCOPE_TH[sc]).join(', ');
     await writeAudit({
         ownerUid: ctx.ownerUid, userId: ctx.uid, userName: ctx.displayName, role: 'owner', req,
         action: 'PERMISSION_CHANGE', resourceType: 'support_access', resourceId: g.id,
-        resourceLabel: `ให้สิทธิ์ทีมงาน HorCare นำเข้าข้อมูล (${names})`,
-        after: { building_ids: buildingIds, hours: g.hours, expires_at: new Date(g.expires_at_ms).toISOString(), single_use: g.single_use },
+        resourceLabel: `ให้สิทธิ์ทีมงาน HorCare: ${jobs} (${names})`,
+        after: { building_ids: buildingIds, scopes, max_new_properties: newProps, hours: g.hours, expires_at: new Date(g.expires_at_ms).toISOString(), single_use: g.single_use },
     });
-    await tellOwner(ctx.ownerUid, 'คุณให้สิทธิ์ทีมงาน HorCare นำเข้าข้อมูลแล้ว',
-        `ที่พัก: ${names}\nใช้ได้ ${SUPPORT_GRANT_HOURS_TH[g.hours]} ถึง ${thaiTime(g.expires_at_ms)}\nยกเลิกได้ทุกเมื่อที่เมนูความปลอดภัย`);
+    await tellOwner(ctx.ownerUid, 'คุณให้สิทธิ์ทีมงาน HorCare แล้ว',
+        `งาน: ${jobs}\nที่พัก: ${names}\nใช้ได้ ${SUPPORT_GRANT_HOURS_TH[g.hours]} ถึง ${thaiTime(g.expires_at_ms)}\nยกเลิกได้ทุกเมื่อที่เมนูความปลอดภัย`);
     res.status(200).json({ grant: g });
 }
 
@@ -312,7 +329,7 @@ async function runImport(req: VercelRequest, res: VercelResponse, body: Record<s
     const tenantRoomIds = plan.tenants.map(r => roomIdOf.get(r.room_number)!);
     const now = Date.now();
     const job: SupportImportJob = {
-        id: jobId, owner_uid: ownerUid, building_id: buildingId, building_name: g.building_names[buildingId] ?? buildingId,
+        id: jobId, kind: 'import', owner_uid: ownerUid, building_id: buildingId, building_name: g.building_names[buildingId] ?? buildingId,
         grant_id: grantId, admin_uid: who.uid, admin_email: who.email, file_name: fileName,
         status: 'running', created_at: new Date(now).toISOString(), created_at_ms: now, finished_at: null,
         created_room_ids: createdIds, updated_room_ids: plan.update.map(u => u.roomId), tenant_room_ids: tenantRoomIds,
@@ -437,7 +454,11 @@ async function rollback(req: VercelRequest, res: VercelResponse, body: Record<st
         const j = (await jobRef.get()).data() as SupportImportJob | undefined;
         if (!j || j.owner_uid !== ownerUid) { res.status(404).json({ error: 'not_found' }); return; }
         const grants = (await db.collection(GRANTS).where('owner_uid', '==', ownerUid).get()).docs.map(d => d.data() as SupportGrant);
-        if (!grants.some(g => grantCovers(g, j.building_id, Date.now()))) { res.status(403).json({ error: 'no_active_grant' }); return; }
+        // a new branch's undo needs the live grant that opened it; any other undo, a live grant on the property
+        const ok = j.kind === 'create_property'
+            ? grants.some(g => g.id === j.grant_id && grantStatusAt(g, Date.now()) === 'active')
+            : grants.some(g => grantCovers(g, j.building_id, Date.now()));
+        if (!ok) { res.status(403).json({ error: 'no_active_grant' }); return; }
         actor = { uid: who.uid, name: SUPPORT_AUDIT_ROLE_TH, role: SUPPORT_AUDIT_ROLE };
     }
 
@@ -450,6 +471,7 @@ async function rollback(req: VercelRequest, res: VercelResponse, body: Record<st
     });
     if ('error' in locked) { res.status(locked.error === 'not_found' ? 404 : 409).json(locked); return; }
     const job = locked.job;
+    if (job.kind === 'create_property') { await undoNewProperty(req, res, job, actor); return; }
     const base = `users/${ownerUid}/buildings/${job.building_id}`;
 
     // new rooms that are in use now (a bill, or a tenant linked on LINE) are not deleted out from under the owner
@@ -500,10 +522,263 @@ async function rollback(req: VercelRequest, res: VercelResponse, body: Record<st
     await writeAudit({
         ownerUid, propertyId: job.building_id, userId: actor.uid, userName: actor.name, role: actor.role, req,
         action: 'DELETE', resourceType: 'support_access', resourceId: jobId,
-        resourceLabel: `คืนข้อมูลเดิมก่อนการนำเข้าของทีมงาน HorCare (ลบห้องใหม่ ${created.length} ห้อง คืนค่าเดิม ${items.length} รายการ)`,
+        resourceLabel: `คืนข้อมูลเดิมก่อน${job.kind === 'edit' ? 'การแก้ไข' : 'การนำเข้า'}ของทีมงาน HorCare (ลบห้องใหม่ ${created.length} ห้อง คืนค่าเดิม ${items.length} รายการ)`,
     });
-    await tellOwner(ownerUid, 'คืนข้อมูลเดิมแล้ว', `${job.building_name}: ยกเลิกการนำเข้าของทีมงาน HorCare แล้ว`);
+    await tellOwner(ownerUid, 'คืนข้อมูลเดิมแล้ว', `${job.building_name}: ยกเลิก${job.kind === 'edit' ? 'การแก้ไข' : 'การนำเข้า'}ของทีมงาน HorCare แล้ว`);
     res.status(200).json({ ok: true, rooms_deleted: created.length, restored: items.length });
+}
+
+// ── reading a property (to see what to edit) ─────────────────────────────────
+
+const pick = (o: Record<string, unknown>, keys: readonly string[]) => Object.fromEntries(keys.filter(k => o[k] !== undefined).map(k => [k, o[k]]));
+
+/**
+ * Rooms and tenants of a property a live grant covers, with only the fields an edit may change: no LINE links, bills
+ * or money. Each read is written to the owner's activity log.
+ */
+async function readProperty(req: VercelRequest, res: VercelResponse, body: Record<string, unknown>) {
+    const who = await supportAdmin(req, res);
+    if (!who) return;
+    const ownerUid = str(body.owner_uid);
+    const buildingId = str(body.building_id);
+    if (!ownerUid || !buildingId || buildingId.includes('/') || ownerUid.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return; }
+    const g = await readGrant(str(body.grant_id));
+    if (!g || g.owner_uid !== ownerUid || !grantCovers(g, buildingId, Date.now())) { res.status(403).json({ error: 'no_active_grant' }); return; }
+    const base = `users/${ownerUid}/buildings/${buildingId}`;
+    const [rooms, tenants] = await Promise.all([db.collection(`${base}/rooms`).get(), db.collection(`${base}/tenants`).get()]);
+    const tenantOf = new Map(tenants.docs.map(d => [d.id, d.data()]));
+    await writeAudit({
+        ownerUid, propertyId: buildingId, userId: who.uid, userName: SUPPORT_AUDIT_ROLE_TH, role: SUPPORT_AUDIT_ROLE, req,
+        action: 'VIEW', resourceType: 'support_access', resourceId: g.id,
+        resourceLabel: `ทีมงาน HorCare เปิดดูรายการห้องและผู้เช่า (${rooms.size} ห้อง)`,
+    });
+    res.status(200).json({
+        rooms: rooms.docs.map(d => {
+            const r = d.data();
+            const t = tenantOf.get(d.id);
+            return {
+                id: d.id, room_number: String(r.room_number ?? ''), is_active: r.is_active !== false,
+                ...pick(r, SUPPORT_ROOM_FIELDS),
+                tenant: t && str(t.full_name).trim() ? pick(t, ['full_name', 'phone', 'move_in_date', 'contract_end_date']) : null,
+            };
+        }).sort((a, b) => a.room_number.localeCompare(b.room_number, 'th', { numeric: true })),
+    });
+}
+
+// ── editing rooms and tenants ────────────────────────────────────────────────
+
+const TENANT_FIELDS = ['id', 'room_id', 'building_id', 'full_name', 'phone', 'move_in_date', 'contract_end_date', 'created_at', 'updated_at'];
+
+async function editRooms(req: VercelRequest, res: VercelResponse, body: Record<string, unknown>) {
+    const who = await supportAdmin(req, res);
+    if (!who) return;
+    const ownerUid = str(body.owner_uid);
+    const buildingId = str(body.building_id);
+    const grantId = str(body.grant_id);
+    if (!ownerUid || !buildingId || buildingId.includes('/') || ownerUid.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return; }
+    const g = await liveGrant(grantId, ownerUid, buildingId, 'edit');
+    if (!g) { res.status(403).json({ error: 'no_active_grant' }); return; }
+    const cleaned = cleanSupportEdits(body.edits);
+    if ('error' in cleaned) { res.status(400).json({ error: 'invalid_edits', detail: cleaned.error }); return; }
+    const requestId = str(body.request_id);
+    if (!REQUEST_ID.test(requestId)) { res.status(400).json({ error: 'invalid_request_id' }); return; }
+
+    const base = `users/${ownerUid}/buildings/${buildingId}`;
+    const roomSnaps = await Promise.all(cleaned.edits.map(e => db.doc(`${base}/rooms/${e.room_id}`).get()));
+    const missing = roomSnaps.filter(s => !s.exists).map(s => s.id);
+    if (missing.length) { res.status(404).json({ error: 'room_not_found', rooms: missing }); return; }
+    const tenantSnaps = await Promise.all(cleaned.edits.map(e => db.doc(`${base}/tenants/${e.room_id}`).get()));
+
+    const jobId = `${grantId}__${requestId}`;
+    const jobRef = db.doc(`${JOBS}/${jobId}`);
+    const now = Date.now();
+    const roomsChanged = cleaned.edits.filter(e => Object.keys(e.room).length).map(e => e.room_id);
+    const tenantsChanged = cleaned.edits.filter(e => e.tenant).map(e => e.room_id);
+    const job: SupportImportJob = {
+        id: jobId, kind: 'edit', owner_uid: ownerUid, building_id: buildingId, building_name: g.building_names[buildingId] ?? buildingId,
+        grant_id: grantId, admin_uid: who.uid, admin_email: who.email, file_name: '',
+        status: 'running', created_at: new Date(now).toISOString(), created_at_ms: now, finished_at: null,
+        created_room_ids: [], updated_room_ids: roomsChanged, tenant_room_ids: tenantsChanged,
+        counts: { rooms_created: 0, rooms_updated: 0, tenants_created: 0 }, backup_chunks: 0, error: null,
+    };
+    try {
+        await jobRef.create(job as unknown as FirebaseFirestore.DocumentData);
+    } catch {
+        res.status(409).json({ error: 'already_done', import: (await jobRef.get()).data() ?? null });
+        return;
+    }
+
+    // copies of what is about to change, for the undo
+    const backup: BackupItem[] = cleaned.edits.flatMap((e, i) => [
+        ...(Object.keys(e.room).length ? [{ path: `${base}/rooms/${e.room_id}`, fields: Object.keys(e.room), before: roomSnaps[i].data() ?? null }] : []),
+        ...(e.tenant ? [{ path: `${base}/tenants/${e.room_id}`, fields: TENANT_FIELDS, before: tenantSnaps[i].data() ?? null }] : []),
+    ]);
+    const chunks = chunkBackup(backup);
+    if (!chunks) {
+        await jobRef.update({ status: 'failed', error: 'backup_too_large', finished_at: nowIso() });
+        res.status(422).json({ error: 'backup_too_large' });
+        return;
+    }
+    for (const [i, items] of chunks.entries()) await db.doc(`${JOBS}/${jobId}/backup/${i}`).set({ items });
+    await jobRef.update({ backup_chunks: chunks.length });
+
+    const stamp = nowIso();
+    const batch = db.batch();
+    cleaned.edits.forEach((e, i) => {
+        if (Object.keys(e.room).length) batch.set(db.doc(`${base}/rooms/${e.room_id}`), e.room, { merge: true });
+        if (e.tenant) {
+            batch.set(db.doc(`${base}/tenants/${e.room_id}`), {
+                id: e.room_id, room_id: e.room_id, building_id: buildingId, ...e.tenant,
+                updated_at: stamp, ...(tenantSnaps[i].exists ? {} : { created_at: stamp }),
+            }, { merge: true });
+        }
+    });
+    const counts = { rooms_created: 0, rooms_updated: 0, tenants_created: 0 };
+    let status: SupportImportJob['status'] = 'completed';
+    let error: string | null = null;
+    // the grant once more, right before the write
+    if (!(await liveGrant(grantId, ownerUid, buildingId, 'edit'))) status = 'stopped';
+    else {
+        try {
+            await batch.commit();
+            counts.rooms_updated = roomsChanged.length;
+            counts.tenants_created = tenantsChanged.length;
+        } catch (err) {
+            status = 'failed';
+            error = (err as Error).message?.slice(0, 300) ?? 'write_failed';
+        }
+    }
+    await jobRef.update({ status, counts, error, finished_at: nowIso() });
+
+    const numbers = roomSnaps.map(s => String(s.data()?.room_number ?? s.id));
+    const rooms = `ห้อง ${numbers.slice(0, 20).join(', ')}${numbers.length > 20 ? ` และอีก ${numbers.length - 20} ห้อง` : ''}`;
+    await writeAudit({
+        ownerUid, propertyId: buildingId, userId: who.uid, userName: SUPPORT_AUDIT_ROLE_TH, role: SUPPORT_AUDIT_ROLE, req,
+        action: 'UPDATE', resourceType: 'support_access', resourceId: jobId,
+        resourceLabel: status === 'completed' ? `ทีมงาน HorCare แก้ข้อมูล${rooms}`
+            : status === 'stopped' ? `การแก้ข้อมูลหยุด เพราะสิทธิ์ถูกยกเลิกหรือหมดอายุ (${rooms})`
+                : `การแก้ข้อมูลโดยทีมงาน HorCare ไม่สำเร็จ (${rooms})`,
+        after: counts, note: error,
+    });
+    if (status === 'completed') {
+        await tellOwner(ownerUid, 'ทีมงาน HorCare แก้ข้อมูลให้คุณแล้ว', `${job.building_name}: ${rooms}\nตรวจดูหรือกดคืนข้อมูลเดิมได้ภายใน 7 วัน ที่เมนูความปลอดภัย`);
+    }
+    res.status(status === 'failed' ? 500 : status === 'stopped' ? 403 : 200)
+        .json({ ...(status === 'stopped' ? { error: 'no_active_grant' } : {}), import: { ...job, status, counts, error } });
+}
+
+// ── new branches ─────────────────────────────────────────────────────────────
+
+async function createProperty(req: VercelRequest, res: VercelResponse, body: Record<string, unknown>) {
+    const who = await supportAdmin(req, res);
+    if (!who) return;
+    const ownerUid = str(body.owner_uid);
+    const grantId = str(body.grant_id);
+    if (!ownerUid || ownerUid.includes('/') || !grantId || grantId.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return; }
+    const spec = cleanNewProperty(body.property);
+    if (!spec) { res.status(400).json({ error: 'invalid_property' }); return; }
+    const requestId = str(body.request_id);
+    if (!REQUEST_ID.test(requestId)) { res.status(400).json({ error: 'invalid_request_id' }); return; }
+
+    const jobId = `${grantId}__${requestId}`;
+    const jobRef = db.doc(`${JOBS}/${jobId}`);
+    if ((await jobRef.get()).exists) { res.status(409).json({ error: 'already_done', import: (await jobRef.get()).data() ?? null }); return; }
+
+    // hold one of the grant's places for this branch (a refusal or a failure gives it back)
+    const grantRef = db.doc(`${GRANTS}/${grantId}`);
+    const held = await db.runTransaction(async tx => {
+        const cur = (await tx.get(grantRef)).data() as SupportGrant | undefined;
+        if (!cur || cur.owner_uid !== ownerUid || !grantAllowsNewProperty(cur, Date.now())) return false;
+        tx.update(grantRef, { properties_reserved: (cur.properties_reserved ?? 0) + 1 });
+        return true;
+    });
+    if (!held) { res.status(403).json({ error: 'no_active_grant' }); return; }
+    const giveBack = () => db.runTransaction(async tx => {
+        const cur = (await tx.get(grantRef)).data() as SupportGrant | undefined;
+        if (cur) tx.update(grantRef, { properties_reserved: Math.max(0, (cur.properties_reserved ?? 1) - 1) });
+    });
+
+    const now = Date.now();
+    const job: SupportImportJob = {
+        id: jobId, kind: 'create_property', created_property_id: null, owner_uid: ownerUid, building_id: '', building_name: spec.name,
+        grant_id: grantId, admin_uid: who.uid, admin_email: who.email, file_name: '',
+        status: 'running', created_at: new Date(now).toISOString(), created_at_ms: now, finished_at: null,
+        created_room_ids: [], updated_room_ids: [], tenant_room_ids: [],
+        counts: { rooms_created: 0, rooms_updated: 0, tenants_created: 0 }, backup_chunks: 0, error: null,
+    };
+    try {
+        await jobRef.create(job as unknown as FirebaseFirestore.DocumentData);
+    } catch {
+        await giveBack();
+        res.status(409).json({ error: 'already_done', import: (await jobRef.get()).data() ?? null });
+        return;
+    }
+
+    let made: Awaited<ReturnType<typeof createBuildingFor>>;
+    try {
+        made = await createBuildingFor(ownerUid, spec.name, spec.config, { created_by: SUPPORT_AUDIT_ROLE, support_grant_id: grantId });
+    } catch (err) {
+        console.error('[support-access] new property failed:', (err as Error).message);
+        made = { error: 'write_failed', status: 500, body: { error: 'write_failed' } };
+    }
+    if ('error' in made) {
+        await giveBack();
+        await jobRef.update({ status: 'failed', error: made.error, finished_at: nowIso() });
+        res.status(made.status).json(made.body);
+        return;
+    }
+    const b = made.building;
+    // the new branch joins the grant, so the same grant can fill it in
+    await db.runTransaction(async tx => {
+        const cur = (await tx.get(grantRef)).data() as SupportGrant | undefined;
+        if (!cur) return;
+        tx.update(grantRef, {
+            building_ids: [...cur.building_ids, b.id],
+            building_names: { ...cur.building_names, [b.id]: b.name },
+            created_property_ids: [...(cur.created_property_ids ?? []), b.id],
+        });
+    });
+    const done = { status: 'completed' as const, building_id: b.id, created_property_id: b.id, finished_at: nowIso() };
+    await jobRef.update(done);
+    await writeAudit({
+        ownerUid, propertyId: b.id, userId: who.uid, userName: SUPPORT_AUDIT_ROLE_TH, role: SUPPORT_AUDIT_ROLE, req,
+        action: 'CREATE', resourceType: 'support_access', resourceId: jobId,
+        resourceLabel: `ทีมงาน HorCare สร้างสาขาใหม่ "${b.name}"`,
+        after: { building_id: b.id, name: b.name, building_type: b.building_type },
+    });
+    await tellOwner(ownerUid, 'ทีมงาน HorCare สร้างสาขาใหม่ให้คุณแล้ว',
+        `สาขา: ${b.name}\nลบสาขานี้ได้ภายใน 7 วันถ้ายังไม่มีห้อง ที่เมนูความปลอดภัย`);
+    res.status(200).json({ building: b, import: { ...job, ...done } });
+}
+
+/** The undo of a new branch: only while it has no rooms and no bills (undo the imports into it first). */
+async function undoNewProperty(
+    req: VercelRequest, res: VercelResponse, job: SupportImportJob, actor: { uid: string; name: string; role: string },
+) {
+    const jobRef = db.doc(`${JOBS}/${job.id}`);
+    const unlock = () => jobRef.update({ status: job.status });
+    const bid = job.created_property_id;
+    if (!bid) { await unlock(); res.status(409).json({ error: 'cannot_rollback' }); return; }
+    const base = `users/${job.owner_uid}/buildings/${bid}`;
+    const [rooms, bills] = await Promise.all([db.collection(`${base}/rooms`).count().get(), db.collection(`${base}/bills`).count().get()]);
+    if (rooms.data().count > 0 || bills.data().count > 0) { await unlock(); res.status(409).json({ error: 'property_not_empty' }); return; }
+    const batch = db.batch();
+    batch.delete(db.doc(`${base}/data/config`));
+    batch.delete(db.doc(base));
+    await batch.commit();
+    const grantRef = db.doc(`${GRANTS}/${job.grant_id}`);
+    await db.runTransaction(async tx => {
+        const cur = (await tx.get(grantRef)).data() as SupportGrant | undefined;
+        if (cur) tx.update(grantRef, { building_ids: cur.building_ids.filter(id => id !== bid) });
+    });
+    await jobRef.update({ status: 'rolled_back', rolled_back_at: nowIso(), rolled_back_by: actor.uid });
+    await writeAudit({
+        ownerUid: job.owner_uid, propertyId: bid, userId: actor.uid, userName: actor.name, role: actor.role, req,
+        action: 'DELETE', resourceType: 'support_access', resourceId: job.id,
+        resourceLabel: `ลบสาขา "${job.building_name}" ที่ทีมงาน HorCare สร้าง`,
+    });
+    await tellOwner(job.owner_uid, 'ลบสาขาที่ทีมงานสร้างแล้ว', `สาขา: ${job.building_name}`);
+    res.status(200).json({ ok: true, property_deleted: bid });
 }
 
 async function callerUid(req: VercelRequest): Promise<string | null> {
@@ -520,7 +795,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         case 'grant': return grant(req, res, body);
         case 'revoke': return revoke(req, res, body);
         case 'admin_list': return adminList(req, res);
+        case 'read_property': return readProperty(req, res, body);
         case 'import': return runImport(req, res, body);
+        case 'edit': return editRooms(req, res, body);
+        case 'create_property': return createProperty(req, res, body);
         case 'rollback': return rollback(req, res, body);
         default: res.status(400).json({ error: 'unknown_action' });
     }
