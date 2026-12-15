@@ -15,6 +15,8 @@ import {
     type SupportGrant, type SupportImportJob,
 } from '../../shared/supportAccess';
 import SupportEditRooms from './SupportEditRooms';
+import { UNIT_CATEGORY_LABELS, type UnitCategory } from '../../shared/unitCategory';
+import { wingsOf } from '../../shared/wings';
 
 const BUILDING_TYPE_TH: Record<(typeof SUPPORT_BUILDING_TYPES)[number], string> = {
     dormitory: 'หอพัก', apartment: 'อพาร์ตเมนต์', condo: 'คอนโด', house: 'บ้านเช่า', commercial: 'อาคารพาณิชย์',
@@ -132,6 +134,8 @@ export default function SupportImportPanel() {
 
     const parsed = useMemo<{ records: ImportRecord[]; problems: ImportProblem[] }>(
         () => (rows ? toImportRecords(rows, mapping) : { records: [], problems: [] }), [rows, mapping]);
+
+    const fileWings = useMemo(() => wingsOf(parsed.records.map(r => ({ id: r.room_number, building_name: r.building_name }))), [parsed]);
 
     const resetPreview = () => { setSummary(null); setRequestId(''); };
 
@@ -288,17 +292,18 @@ export default function SupportImportPanel() {
                             </div>
                             <div style={{ fontSize: '0.8125rem' }}>
                                 พร้อมนำเข้า {parsed.records.length} ห้อง
-                                {parsed.records.some(r => r.building_name) && ' (คอลัมน์ตึก/อาคารจะไม่ถูกใช้ ทุกห้องเข้าที่พักที่เลือก)'}
+                                {fileWings.length > 0 && ` · ตึก: ${fileWings.join(', ')}`}
+                                {parsed.records.some(r => r.unit_category) && ` · หมวดหมู่: ${[...new Set(parsed.records.map(r => r.unit_category).filter((c): c is UnitCategory => !!c))].map(c => UNIT_CATEGORY_LABELS[c]).join(', ')}`}
                             </div>
                             {parsed.records.length > 0 && (
                                 <div style={{ overflowX: 'auto' }}>
-                                    <table aria-label="ตัวอย่างข้อมูลที่อ่านได้ 5 แถวแรก" style={{ fontSize: '0.75rem', borderCollapse: 'collapse', minWidth: 520 }}>
+                                    <table aria-label="ตัวอย่างข้อมูลที่อ่านได้ 5 แถวแรก" style={{ fontSize: '0.75rem', borderCollapse: 'collapse', minWidth: 640 }}>
                                         <caption style={{ textAlign: 'left', ...muted }}>ตัวอย่าง 5 แถวแรก ตรวจว่าตัวเลขอยู่ถูกช่องก่อนนำเข้า</caption>
-                                        <thead><tr>{['ห้อง', 'ชั้น', 'ค่าเช่า', 'มัดจำ', 'มิเตอร์ไฟ', 'มิเตอร์น้ำ', 'ผู้เช่า', 'วันเข้า'].map(h => <th key={h} style={{ textAlign: 'left', padding: '2px 6px' }}>{h}</th>)}</tr></thead>
+                                        <thead><tr>{['ห้อง', 'ตึก', 'หมวดหมู่', 'ชั้น', 'ค่าเช่า', 'มัดจำ', 'มิเตอร์ไฟ', 'มิเตอร์น้ำ', 'ผู้เช่า', 'วันเข้า'].map(h => <th key={h} style={{ textAlign: 'left', padding: '2px 6px' }}>{h}</th>)}</tr></thead>
                                         <tbody>
                                             {parsed.records.slice(0, 5).map(r => (
                                                 <tr key={r.line}>
-                                                    {[r.room_number, r.floor, r.rent_amount, r.deposit_amount, r.current_meter_elec, r.current_meter_water, r.tenant?.full_name, r.tenant?.move_in_date]
+                                                    {[r.room_number, r.building_name, r.unit_category && UNIT_CATEGORY_LABELS[r.unit_category], r.floor, r.rent_amount, r.deposit_amount, r.current_meter_elec, r.current_meter_water, r.tenant?.full_name, r.tenant?.move_in_date]
                                                         .map((v, i) => <td key={i} style={{ padding: '2px 6px', borderTop: '1px solid var(--color-gray-200)' }}>{v ?? '–'}</td>)}
                                                 </tr>
                                             ))}

@@ -26,7 +26,7 @@ export const SUPPORT_SCOPES = ['import', 'edit', 'create_property'] as const;
 export type SupportScope = (typeof SUPPORT_SCOPES)[number];
 export const SUPPORT_SCOPE_TH: Record<SupportScope, string> = {
     import: 'นำเข้าห้องและผู้เช่าจากไฟล์',
-    edit: 'แก้ข้อมูลห้องและผู้เช่า',
+    edit: 'แก้ข้อมูลห้องและผู้เช่า รวมถึงจัดห้องเข้าตึกและหมวดหมู่',
     create_property: 'สร้างสาขาใหม่',
 };
 /** How many new branches one grant may open, at most (the plan's own branch limit applies too). */

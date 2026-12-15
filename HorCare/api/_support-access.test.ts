@@ -332,6 +332,26 @@ describe('jobs the owner ticks: new branches, edits, reading', () => {
         expect(read(`${B}/tenants/room_old`)).toMatchObject({ full_name: 'ผู้เช่าเดิม', phone: '0899999999' });
     });
 
+    it('puts rooms into buildings and categories inside the branch, and the undo takes them out again', async () => {
+        const id = (await full()).body.grant.id;
+        expect((await edit(id, [{ room_id: 'room_old', room: { unit_category: 'castle' } }])).body.error).toBe('invalid_edits');
+        const r = await edit(id, [{ room_id: 'room_old', room: { building_name: 'B', unit_category: 'house' } }]);
+        expect(r.statusCode).toBe(200);
+        expect(read(`${B}/rooms/room_old`)).toMatchObject({ building_name: 'B', unit_category: 'house', rent_amount: 4800 });
+        const seen = await call({ action: 'read_property', grant_id: id, building_id: BLD }, ADMIN);
+        expect(seen.body.rooms[0]).toMatchObject({ building_name: 'B', unit_category: 'house' });
+        expect((await call({ action: 'rollback', import_id: r.body.import.id }, OWNER)).statusCode).toBe(200);
+        const back = read(`${B}/rooms/room_old`) as Record<string, unknown>;
+        expect(back.building_name).toBeUndefined();
+        expect(back.unit_category).toBeUndefined();
+
+        // an import can name the building and category of each room too
+        const imp = await importAs(id, { records: [{ room_number: '301', building_name: 'A', unit_category: 'land', rent_amount: 1000 }], request_id: 'imp-wing-01' });
+        expect(imp.statusCode).toBe(200);
+        const made = listPaths(`${B}/rooms/`).map(p => read(p) as any).find(x => x.room_number === '301');
+        expect(made).toMatchObject({ building_name: 'A', unit_category: 'land' });
+    });
+
     it('reads rooms without LINE links, and logs the read', async () => {
         seed(`${B}/rooms/room_old`, { ...(read(`${B}/rooms/room_old`) as object), line_user_id: 'U-tenant' });
         const id = (await full()).body.grant.id;
