@@ -19,7 +19,7 @@
  * close to every client: only this route reads and writes them.
  *
  *   owner:  owner_list | grant | revoke | rollback                                          { owner_uid, … }
- *   admin:  admin_list | read_property | import | edit | create_property | rollback         { owner_uid, … }
+ *   admin:  admin_list | read_property | import | edit | create_property | remove_property | rollback { owner_uid, … }
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -455,7 +455,7 @@ async function rollback(req: VercelRequest, res: VercelResponse, body: Record<st
         if (!j || j.owner_uid !== ownerUid) { res.status(404).json({ error: 'not_found' }); return; }
         const grants = (await db.collection(GRANTS).where('owner_uid', '==', ownerUid).get()).docs.map(d => d.data() as SupportGrant);
         // a new branch's undo needs the live grant that opened it; any other undo, a live grant on the property
-        const ok = j.kind === 'create_property'
+        const ok = j.kind === 'create_property' || j.kind === 'remove_property'
             ? grants.some(g => g.id === j.grant_id && grantStatusAt(g, Date.now()) === 'active')
             : grants.some(g => grantCovers(g, j.building_id, Date.now()));
         if (!ok) { res.status(403).json({ error: 'no_active_grant' }); return; }
@@ -472,6 +472,7 @@ async function rollback(req: VercelRequest, res: VercelResponse, body: Record<st
     if ('error' in locked) { res.status(locked.error === 'not_found' ? 404 : 409).json(locked); return; }
     const job = locked.job;
     if (job.kind === 'create_property') { await undoNewProperty(req, res, job, actor); return; }
+    if (job.kind === 'remove_property') { await undoRemovedProperty(req, res, job, actor); return; }
     const base = `users/${ownerUid}/buildings/${job.building_id}`;
 
     // new rooms that are in use now (a bill, or a tenant linked on LINE) are not deleted out from under the owner
@@ -781,6 +782,104 @@ async function undoNewProperty(
     res.status(200).json({ ok: true, property_deleted: bid });
 }
 
+/**
+ * Remove one of the owner's properties, only with a live grant that names it and allows remove_property, and never
+ * the owner's last one. Like the owner's own delete in the app, only the branch's document goes; its rooms, tenants
+ * and bills stay where they are, so undoing the job (the owner any time within 7 days, the admin while the grant
+ * lasts) brings the branch back whole. The admin types the branch's name to confirm.
+ */
+async function removeProperty(req: VercelRequest, res: VercelResponse, body: Record<string, unknown>) {
+    const who = await supportAdmin(req, res);
+    if (!who) return;
+    const ownerUid = str(body.owner_uid);
+    const grantId = str(body.grant_id);
+    const buildingId = str(body.building_id);
+    const requestId = str(body.request_id);
+    if (!ownerUid || ownerUid.includes('/') || !grantId || grantId.includes('/') || !buildingId || buildingId.includes('/')) {
+        res.status(400).json({ error: 'invalid_input' }); return;
+    }
+    if (!REQUEST_ID.test(requestId)) { res.status(400).json({ error: 'invalid_request_id' }); return; }
+    const g = await liveGrant(grantId, ownerUid, buildingId, 'remove_property');
+    if (!g) { res.status(403).json({ error: 'no_active_grant' }); return; }
+
+    const ref = db.doc(`users/${ownerUid}/buildings/${buildingId}`);
+    const snap = await ref.get();
+    if (!snap.exists) { res.status(404).json({ error: 'property_not_found' }); return; }
+    const before = snap.data() as Record<string, unknown>;
+    const name = str(before.name) || g.building_names[buildingId] || buildingId;
+    if (str(body.confirm_name).trim() !== name.trim()) { res.status(400).json({ error: 'confirm_name_mismatch' }); return; }
+    const count = (await db.collection(`users/${ownerUid}/buildings`).count().get()).data().count;
+    if (count <= 1) { res.status(409).json({ error: 'last_property' }); return; }
+    const running = await db.collection(JOBS).where('owner_uid', '==', ownerUid).where('building_id', '==', buildingId).where('status', '==', 'running').get();
+    if (!running.empty) { res.status(409).json({ error: 'import_running' }); return; }
+
+    const jobId = `${grantId}__${requestId}`;
+    const jobRef = db.doc(`${JOBS}/${jobId}`);
+    const now = Date.now();
+    const job: SupportImportJob = {
+        id: jobId, kind: 'remove_property', removed_property: before, owner_uid: ownerUid, building_id: buildingId, building_name: name,
+        grant_id: grantId, admin_uid: who.uid, admin_email: who.email, file_name: '',
+        status: 'running', created_at: new Date(now).toISOString(), created_at_ms: now, finished_at: null,
+        created_room_ids: [], updated_room_ids: [], tenant_room_ids: [],
+        counts: { rooms_created: 0, rooms_updated: 0, tenants_created: 0 }, backup_chunks: 0, error: null,
+    };
+    try {
+        await jobRef.create(job as unknown as FirebaseFirestore.DocumentData);
+    } catch {
+        res.status(409).json({ error: 'already_done', import: (await jobRef.get()).data() ?? null });
+        return;
+    }
+    // the grant is read once more right before the write, so a revoke a moment ago still stops it
+    if (!(await liveGrant(grantId, ownerUid, buildingId, 'remove_property'))) {
+        await jobRef.update({ status: 'stopped', error: 'grant_ended', finished_at: nowIso() });
+        res.status(403).json({ error: 'no_active_grant' });
+        return;
+    }
+    const [rooms, tenants] = await Promise.all([
+        db.collection(`users/${ownerUid}/buildings/${buildingId}/rooms`).count().get(),
+        db.collection(`users/${ownerUid}/buildings/${buildingId}/tenants`).count().get(),
+    ]);
+    await ref.delete();
+    const grantRef = db.doc(`${GRANTS}/${grantId}`);
+    await db.runTransaction(async tx => {
+        const cur = (await tx.get(grantRef)).data() as SupportGrant | undefined;
+        if (cur) tx.update(grantRef, { building_ids: cur.building_ids.filter(id => id !== buildingId) });
+    });
+    const done = { status: 'completed' as const, finished_at: nowIso() };
+    await jobRef.update(done);
+    await writeAudit({
+        ownerUid, propertyId: buildingId, userId: who.uid, userName: SUPPORT_AUDIT_ROLE_TH, role: SUPPORT_AUDIT_ROLE, req,
+        action: 'DELETE', resourceType: 'support_access', resourceId: jobId,
+        resourceLabel: `ทีมงาน HorCare ลบสาขา "${name}" (${rooms.data().count} ห้อง ผู้เช่า ${tenants.data().count} ราย คืนได้ภายใน 7 วัน)`,
+        before: { building_id: buildingId, name },
+    });
+    await tellOwner(ownerUid, 'ทีมงาน HorCare ลบสาขาให้คุณแล้ว',
+        `สาขา: ${name}\nคืนสาขานี้พร้อมห้องและผู้เช่าได้ภายใน 7 วัน ที่เมนูความปลอดภัย`);
+    res.status(200).json({ ok: true, removed: buildingId, import: { ...job, ...done, removed_property: null } });
+}
+
+/** The undo of a removed branch: put its document back, unless one with that id is there again. */
+async function undoRemovedProperty(
+    req: VercelRequest, res: VercelResponse, job: SupportImportJob, actor: { uid: string; name: string; role: string },
+) {
+    const jobRef = db.doc(`${JOBS}/${job.id}`);
+    const ref = db.doc(`users/${job.owner_uid}/buildings/${job.building_id}`);
+    if (!job.removed_property || (await ref.get()).exists) {
+        await jobRef.update({ status: job.status });
+        res.status(409).json({ error: 'cannot_rollback' });
+        return;
+    }
+    await ref.set(job.removed_property);
+    await jobRef.update({ status: 'rolled_back', rolled_back_at: nowIso(), rolled_back_by: actor.uid });
+    await writeAudit({
+        ownerUid: job.owner_uid, propertyId: job.building_id, userId: actor.uid, userName: actor.name, role: actor.role, req,
+        action: 'CREATE', resourceType: 'support_access', resourceId: job.id,
+        resourceLabel: `คืนสาขา "${job.building_name}" ที่ทีมงาน HorCare ลบ`,
+    });
+    await tellOwner(job.owner_uid, 'คืนสาขาแล้ว', `สาขา: ${job.building_name} กลับมาพร้อมห้องและผู้เช่าเดิม`);
+    res.status(200).json({ ok: true, property_restored: job.building_id });
+}
+
 async function callerUid(req: VercelRequest): Promise<string | null> {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) return null;
@@ -799,6 +898,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         case 'import': return runImport(req, res, body);
         case 'edit': return editRooms(req, res, body);
         case 'create_property': return createProperty(req, res, body);
+        case 'remove_property': return removeProperty(req, res, body);
         case 'rollback': return rollback(req, res, body);
         default: res.status(400).json({ error: 'unknown_action' });
     }

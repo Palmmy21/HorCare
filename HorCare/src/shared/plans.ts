@@ -41,7 +41,7 @@ export const FREE_MAX_ROOMS = 250;
 /** Rooms per property for each plan (Start and Plus are closed to new customers; their owners keep these). */
 export const PLAN_MAX_ROOMS: Record<PlanKey, number> = { small: 50, medium: 150, large: Infinity, business: Infinity };
 /** Properties (branches) per account for each plan. HorCare Pro is for one owner's few properties; more is Business. */
-export const PLAN_MAX_BUILDINGS: Record<PlanKey, number> = { small: 1, medium: 5, large: 3, business: Infinity };
+export const PLAN_MAX_BUILDINGS: Record<PlanKey, number> = { small: 1, medium: 5, large: 5, business: Infinity };
 
 /** Most rooms one property may have on this plan. Checked by the app and by the API that creates rooms. */
 export function maxRoomsFor(license: string | null | undefined): number {

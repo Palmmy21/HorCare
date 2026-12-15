@@ -22,7 +22,7 @@ const BUILDING_TYPE_TH: Record<(typeof SUPPORT_BUILDING_TYPES)[number], string> 
     dormitory: 'หอพัก', apartment: 'อพาร์ตเมนต์', condo: 'คอนโด', house: 'บ้านเช่า', commercial: 'อาคารพาณิชย์',
     resort: 'รีสอร์ต', hotel: 'โรงแรม', office: 'สำนักงาน', market: 'ตลาด', other: 'อื่น ๆ',
 };
-const JOB_KIND_TH = { import: 'นำเข้าไฟล์', edit: 'แก้ข้อมูล', create_property: 'สร้างสาขา' } as const;
+const JOB_KIND_TH = { import: 'นำเข้าไฟล์', edit: 'แก้ข้อมูล', create_property: 'สร้างสาขา', remove_property: 'ลบสาขา' } as const;
 
 type Job = SupportImportJob & { can_rollback: boolean };
 interface Summary { rooms_created: number; rooms_updated: number; tenants_created: number; create: string[]; update: string[] }
@@ -43,6 +43,9 @@ const ERRORS: Record<string, string> = {
     invalid_property: 'ข้อมูลสาขาไม่ครบหรือไม่ถูกต้อง',
     already_done: 'ทำรายการนี้ไปแล้ว',
     unauthenticated: 'กรุณาเข้าสู่ระบบใหม่',
+    last_property: 'ลบสาขาสุดท้ายของลูกค้าไม่ได้',
+    confirm_name_mismatch: 'ชื่อสาขาที่พิมพ์ไม่ตรง',
+    cannot_rollback: 'คืนไม่ได้แล้ว',
 };
 const errText = (e: unknown) => {
     const err = e as ApiError;
@@ -187,11 +190,36 @@ export default function SupportImportPanel() {
     };
 
     const undo = async (j: Job) => {
-        if (!window.confirm(`คืนข้อมูลเดิมของ ${j.building_name}? ห้องที่สร้างจะถูกลบ และค่าที่แก้จะกลับเป็นค่าเดิม`)) return;
+        const ask = j.kind === 'remove_property'
+            ? `คืนสาขา ${j.building_name} พร้อมห้องและผู้เช่าเดิม?`
+            : `คืนข้อมูลเดิมของ ${j.building_name}? ห้องที่สร้างจะถูกลบ และค่าที่แก้จะกลับเป็นค่าเดิม`;
+        if (!window.confirm(ask)) return;
         setBusy('u:' + j.id);
         try {
             await apiPost('support-access', { action: 'rollback', owner_uid: j.owner_uid, import_id: j.id });
             toast.success('คืนข้อมูลเดิมแล้ว');
+            await load();
+        } catch (e) {
+            toast.error(errText(e));
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const removeBranch = async () => {
+        if (!chosen) return;
+        const name = chosen.grant.building_names[chosen.buildingId] ?? chosen.buildingId;
+        const typed = window.prompt(`ลบสาขา "${name}" ของ ${chosen.grant.owner_name || chosen.grant.owner_email}?\nห้อง ผู้เช่า และบิลในสาขานี้จะหายจากแอปของลูกค้า เจ้าของหอจะได้รับแจ้งทาง LINE และกดคืนได้ภายใน ${SUPPORT_ROLLBACK_DAYS} วัน\n\nพิมพ์ชื่อสาขาเพื่อยืนยัน`);
+        if (typed === null) return;
+        if (typed.trim() !== name.trim()) { toast.error(ERRORS.confirm_name_mismatch); return; }
+        setBusy('remove');
+        try {
+            await apiPost('support-access', {
+                action: 'remove_property', owner_uid: chosen.grant.owner_uid, grant_id: chosen.grant.id,
+                building_id: chosen.buildingId, request_id: crypto.randomUUID(), confirm_name: typed.trim(),
+            });
+            toast.success(`ลบสาขา "${name}" แล้ว`);
+            setTarget('');
             await load();
         } catch (e) {
             toast.error(errText(e));
@@ -266,6 +294,12 @@ export default function SupportImportPanel() {
                                     {m === 'import' ? 'นำเข้าจากไฟล์' : 'แก้ข้อมูลห้องและผู้เช่า'}
                                 </button>
                             ))}
+                            {chosenScopes.includes('remove_property') && (
+                                <button type="button" className="btn btn-outline" style={{ color: 'var(--color-danger, #C62828)' }}
+                                    onClick={() => void removeBranch()} disabled={busy !== null}>
+                                    {busy === 'remove' ? <Loader2 size={14} className="spin" /> : null} ลบสาขานี้
+                                </button>
+                            )}
                         </div>
                     )}
                     {chosen && activeMode === 'edit' && chosenScopes.includes('edit') && (
@@ -347,10 +381,10 @@ export default function SupportImportPanel() {
                     {imports.map(j => (
                         <div key={j.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.8125rem' }}>
                             <span>{when(j.created_at)} · {JOB_KIND_TH[j.kind ?? 'import']} · {j.building_name} · {j.status}</span>
-                            {j.kind !== 'create_property' && <span style={muted}>ใหม่ {j.counts.rooms_created} · แก้ {j.counts.rooms_updated} · ผู้เช่า {j.counts.tenants_created}</span>}
+                            {j.kind !== 'create_property' && j.kind !== 'remove_property' && <span style={muted}>ใหม่ {j.counts.rooms_created} · แก้ {j.counts.rooms_updated} · ผู้เช่า {j.counts.tenants_created}</span>}
                             {j.can_rollback && (
                                 <button type="button" className="link-btn" onClick={() => void undo(j)} disabled={busy !== null} title={`คืนได้ภายใน ${SUPPORT_ROLLBACK_DAYS} วัน`}>
-                                    {busy === 'u:' + j.id ? <Loader2 size={12} className="spin" /> : <RotateCcw size={12} />} {j.kind === 'create_property' ? 'ลบสาขา' : 'คืนข้อมูลเดิม'}
+                                    {busy === 'u:' + j.id ? <Loader2 size={12} className="spin" /> : <RotateCcw size={12} />} {j.kind === 'create_property' ? 'ลบสาขา' : j.kind === 'remove_property' ? 'คืนสาขา' : 'คืนข้อมูลเดิม'}
                                 </button>
                             )}
                         </div>

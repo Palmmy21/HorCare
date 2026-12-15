@@ -270,6 +270,9 @@ describe('jobs the owner ticks: new branches, edits, reading', () => {
     });
 
     it('opens a new branch within the grant and the plan, which the same grant can then fill in and undo', async () => {
+        // two more of the owner's own branches: four in all, so the plan (Pro: 5 branches) has room for one more only
+        seed(`users/${OWNER}/buildings/bld-C`, { id: 'bld-C', name: 'หอ C' });
+        seed(`users/${OWNER}/buildings/bld-D`, { id: 'bld-D', name: 'หอ D' });
         const id = (await full()).body.grant.id;
         pushed.length = 0;
         const r = await newBranch(id, 'nb-0000001');
@@ -285,7 +288,7 @@ describe('jobs the owner ticks: new branches, edits, reading', () => {
         // the same request again does nothing more
         expect((await newBranch(id, 'nb-0000001')).body.error).toBe('already_done');
 
-        // the plan (Pro: 3 branches) has room for one more only: the refusal gives the grant's place back
+        // the plan is now full: the refusal gives the grant's place back
         const second = await newBranch(id, 'nb-0000002', { name: 'สาขา 4' });
         expect(second.statusCode).toBe(402);
         expect((read(`support_grants/${id}`) as any).properties_reserved).toBe(1);
@@ -384,5 +387,55 @@ describe('jobs the owner ticks: new branches, edits, reading', () => {
         expect(await tryAll(again)).toEqual([403, 403, 403, 403, 403]);
         // the owner can still undo what was done while the grant lasted
         expect((await call({ action: 'rollback', import_id: made.body.import.id }, OWNER)).statusCode).toBe(200);
+    });
+});
+
+describe('removing a branch the owner chose', () => {
+    const removeGrant = (over: Record<string, unknown> = {}) =>
+        grant({ scopes: ['import', 'remove_property'], building_ids: [BLD], single_use: false, ...over });
+    const remove = (grantId: string, rid = 'rm-00000001', over: Record<string, unknown> = {}) =>
+        call({ action: 'remove_property', grant_id: grantId, building_id: BLD, request_id: rid, confirm_name: 'หอ A', ...over }, ADMIN);
+
+    it('needs the remove scope, the admin and the branch name typed back', async () => {
+        const importOnly = (await grant()).body.grant.id;
+        expect((await remove(importOnly)).body.error).toBe('no_active_grant');
+        const id = (await removeGrant()).body.grant.id;
+        expect((await call({ action: 'remove_property', grant_id: id, building_id: BLD, request_id: 'rm-00000002', confirm_name: 'หอ A' }, 'stranger')).statusCode).toBe(403);
+        expect((await remove(id, 'rm-00000003', { confirm_name: 'หอ B' })).body.error).toBe('confirm_name_mismatch');
+        expect(read(B)).toBeTruthy();
+    });
+
+    it('removes only the branch document, logs it, tells the owner, and the owner can bring it back whole', async () => {
+        const id = (await removeGrant()).body.grant.id;
+        pushed.length = 0;
+        const r = await remove(id);
+        expect(r.statusCode).toBe(200);
+        expect(read(B)).toBeFalsy();
+        expect(read(`${B}/rooms/room_old`)).toBeTruthy();
+        expect((read(`support_grants/${id}`) as any).building_ids).toEqual([]);
+        expect(pushed.map(p => p.to)).toEqual(['U-owner']);
+        expect(pushed[0].text).toContain('หอ A');
+        const audit = listPaths(`users/${OWNER}/audit_logs`).map(p => read(p) as any);
+        expect(audit.some(a => a.action === 'DELETE' && String(a.resource_label ?? a.resourceLabel ?? '').includes('หอ A'))).toBe(true);
+
+        const undo = await call({ action: 'rollback', import_id: r.body.import.id }, OWNER);
+        expect(undo.statusCode).toBe(200);
+        expect(read(B)).toMatchObject({ id: BLD, name: 'หอ A' });
+        expect((read(`support_imports/${r.body.import.id}`) as any).status).toBe('rolled_back');
+    });
+
+    it('never removes the owner\'s last branch', async () => {
+        const id = (await removeGrant({ building_ids: [BLD, OTHER_BLD] })).body.grant.id;
+        expect((await remove(id)).statusCode).toBe(200);
+        const last = await call({ action: 'remove_property', grant_id: id, building_id: OTHER_BLD, request_id: 'rm-00000009', confirm_name: 'หอ B' }, ADMIN);
+        expect(last.body.error).toBe('last_property');
+        expect(read(`users/${OWNER}/buildings/${OTHER_BLD}`)).toBeTruthy();
+    });
+
+    it('is refused once the owner revokes', async () => {
+        const id = (await removeGrant()).body.grant.id;
+        await call({ action: 'revoke', grant_id: id }, OWNER);
+        expect((await remove(id)).body.error).toBe('no_active_grant');
+        expect(read(B)).toBeTruthy();
     });
 });

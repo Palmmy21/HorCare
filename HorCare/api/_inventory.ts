@@ -87,7 +87,7 @@ export async function createBuildingFor(
         return {
             error: 'building_limit', status: 402, body: {
                 error: 'building_limit', max, existing: count,
-                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} สาขา${max === 1 ? ' อัปเกรดเป็น HorCare Pro เพื่อเพิ่มได้ถึง 3 สาขา' : ' อัปเกรดเป็น Business เพื่อเพิ่มสาขาได้ไม่จำกัด'}`,
+                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} สาขา${max === 1 ? ' อัปเกรดเป็น HorCare Pro เพื่อเพิ่มได้ถึง 5 สาขา' : ' อัปเกรดเป็น Business เพื่อเพิ่มสาขาได้ไม่จำกัด'}`,
             },
         };
     }

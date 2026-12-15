@@ -86,17 +86,16 @@ describe('room_create', () => {
 describe('building_create', () => {
     const add = (name = 'สาขาใหม่', uid = OWNER) => call({ action: 'building_create', name, config: { building_type: 'dormitory', room_rent: 4000 } }, uid);
 
-    it('free and Start: one property; HorCare Pro: three; Business: no limit', async () => {
+    it('free and Start: one property; HorCare Pro: five; Business: no limit', async () => {
         expect((await add()).body).toMatchObject({ error: 'building_limit', max: 1 });
         plan('monthly_large');
-        expect((await add('B2')).statusCode).toBe(200);
-        expect((await add('B3')).statusCode).toBe(200);
-        const fourth = await add('B4');
-        expect(fourth.body).toMatchObject({ error: 'building_limit', max: 3 });
-        expect(String((fourth.body as { message: string }).message)).toContain('Business');
+        for (const n of ['B2', 'B3', 'B4', 'B5']) expect((await add(n)).statusCode).toBe(200);
+        const sixth = await add('B6');
+        expect(sixth.body).toMatchObject({ error: 'building_limit', max: 5 });
+        expect(String((sixth.body as { message: string }).message)).toContain('Business');
         plan('monthly_business');
-        expect((await add('B4')).statusCode).toBe(200);
-        expect(buildingCount()).toBe(4);
+        expect((await add('B6')).statusCode).toBe(200);
+        expect(buildingCount()).toBe(6);
     });
 
     it('writes the property and its settings; only the owner may, with a sane name', async () => {

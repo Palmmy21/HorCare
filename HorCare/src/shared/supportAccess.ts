@@ -10,7 +10,7 @@ import { IMPORT_FIELDS, parsePhone, parseSheetDate, type ImportRecord } from './
 import { UNIT_CATEGORIES, type UnitCategory } from './unitCategory.js';
 
 /** Bump when the wording below changes: the owner accepts one version, and the server refuses an older one. */
-export const SUPPORT_POLICY_VERSION = '2026-12-15';
+export const SUPPORT_POLICY_VERSION = '2026-12-15.2';
 export const SUPPORT_GRANT_HOURS = [24, 72, 168] as const;
 export type SupportGrantHours = (typeof SUPPORT_GRANT_HOURS)[number];
 export const SUPPORT_ROLLBACK_DAYS = 7;
@@ -22,12 +22,13 @@ export const SUPPORT_AUDIT_ROLE_TH = 'ทีมงาน HorCare';
 export const SUPPORT_GRANT_HOURS_TH: Record<SupportGrantHours, string> = { 24: '1 วัน', 72: '3 วัน', 168: '7 วัน' };
 
 /** What a grant may be used for. A grant made before scopes existed is import only. */
-export const SUPPORT_SCOPES = ['import', 'edit', 'create_property'] as const;
+export const SUPPORT_SCOPES = ['import', 'edit', 'create_property', 'remove_property'] as const;
 export type SupportScope = (typeof SUPPORT_SCOPES)[number];
 export const SUPPORT_SCOPE_TH: Record<SupportScope, string> = {
     import: 'นำเข้าห้องและผู้เช่าจากไฟล์',
     edit: 'แก้ข้อมูลห้องและผู้เช่า รวมถึงจัดห้องเข้าตึกและหมวดหมู่',
     create_property: 'สร้างสาขาใหม่',
+    remove_property: 'ลบสาขาเดิมที่เลือกไว้ (คืนได้ภายใน 7 วัน)',
 };
 /** How many new branches one grant may open, at most (the plan's own branch limit applies too). */
 export const SUPPORT_MAX_NEW_PROPERTIES = 5;
@@ -37,7 +38,7 @@ export const SUPPORT_MAX_EDITS = 200;
 /** What the owner reads and accepts before granting. */
 export const SUPPORT_POLICY_TH: readonly string[] = [
     'ทีมงาน HorCare ทำได้เฉพาะงานที่คุณติ๊ก ในที่พักที่คุณเลือก (และสาขาที่ทีมงานสร้างให้) ไม่เห็นและแก้ไม่ได้เรื่องเงิน บิล แชท หรือการผูก LINE',
-    'ทีมงานไม่ใช้รหัสผ่านของคุณ และไม่ลบห้องหรือสาขาที่คุณสร้างเอง',
+    'ทีมงานไม่ใช้รหัสผ่านของคุณ และไม่ลบห้องหรือสาขาที่คุณสร้างเอง เว้นแต่คุณติ๊กให้ลบสาขาเดิม ซึ่งลบได้เฉพาะสาขาที่คุณเลือก ไม่ลบสาขาสุดท้าย และคุณกดคืนสาขาได้ภายใน 7 วัน',
     'สิทธิ์หมดอายุเองตามเวลาที่คุณเลือก และคุณกดยกเลิกได้ทุกเมื่อ ระบบหยุดงานที่กำลังทำทันที',
     'ทุกครั้งที่นำเข้าหรือแก้ไข ระบบเก็บสำเนาข้อมูลเดิมไว้ก่อน และคุณกดคืนข้อมูลได้ภายใน 7 วัน',
     'ทุกขั้นตอนบันทึกในประวัติการใช้งานของคุณ และแจ้งคุณทาง LINE',
@@ -75,7 +76,7 @@ export interface SupportGrant {
 
 export type SupportImportStatus = 'running' | 'completed' | 'stopped' | 'failed' | 'rolling_back' | 'rolled_back';
 
-export type SupportJobKind = 'import' | 'edit' | 'create_property';
+export type SupportJobKind = 'import' | 'edit' | 'create_property' | 'remove_property';
 
 export interface SupportImportJob {
     id: string;
@@ -83,6 +84,8 @@ export interface SupportImportJob {
     kind?: SupportJobKind;
     /** With kind 'create_property': the branch it opened (undoing the job removes it while it is still empty). */
     created_property_id?: string | null;
+    /** With kind 'remove_property': the branch's own document as it was, put back when the job is undone. */
+    removed_property?: Record<string, unknown> | null;
     owner_uid: string;
     building_id: string;
     building_name: string;

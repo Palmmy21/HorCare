@@ -1553,7 +1553,7 @@ function App() {
         )}
         {currentView === 'dashboard' && showNudges && rooms.length >= Math.floor(maxRooms * 0.8) && (
           <UpgradeNudge id="rooms" title={`ใช้ไปแล้ว ${rooms.length} จาก ${maxRooms} ห้องของแพ็กเกจฟรี`} {...nudgeProps}>
-            HorCare Pro ไม่จำกัดจำนวนห้อง และเปิดได้ถึง 3 สาขา
+            HorCare Pro ไม่จำกัดจำนวนห้อง และเปิดได้ถึง 5 สาขา
           </UpgradeNudge>
         )}
         {currentView === 'dashboard' && showNudges && unpaidThisMonth > 0 && (

@@ -37,7 +37,7 @@ const card: React.CSSProperties = { border: '1px solid var(--color-gray-200, #DC
 const muted: React.CSSProperties = { fontSize: '0.75rem', color: 'var(--color-gray-500)' };
 
 const GRANT_STATUS_TH: Record<SupportGrant['status'], string> = { active: 'ใช้งานอยู่', used: 'ใช้แล้ว', revoked: 'ยกเลิกแล้ว', expired: 'หมดอายุ' };
-const JOB_KIND_TH: Record<NonNullable<SupportImportJob['kind']>, string> = { import: 'นำเข้าไฟล์', edit: 'แก้ข้อมูล', create_property: 'สร้างสาขาใหม่' };
+const JOB_KIND_TH: Record<NonNullable<SupportImportJob['kind']>, string> = { import: 'นำเข้าไฟล์', edit: 'แก้ข้อมูล', create_property: 'สร้างสาขาใหม่', remove_property: 'ลบสาขา' };
 const JOB_STATUS_TH: Record<SupportImportJob['status'], string> = {
     running: 'กำลังทำ', completed: 'เสร็จแล้ว', stopped: 'หยุดกลางทาง', failed: 'ไม่สำเร็จ', rolling_back: 'กำลังคืนข้อมูล', rolled_back: 'คืนข้อมูลเดิมแล้ว',
 };
@@ -103,6 +103,8 @@ export default function SupportAccessTab({ ownerUid, buildings }: { ownerUid: st
     const undo = (j: Job) => {
         const ask = j.kind === 'create_property'
             ? `ลบสาขา "${j.building_name}" ที่ทีมงานสร้าง?\nลบได้เฉพาะตอนที่สาขายังไม่มีห้อง`
+            : j.kind === 'remove_property'
+            ? `คืนสาขา "${j.building_name}" ที่ทีมงานลบ พร้อมห้องและผู้เช่าเดิม?`
             : `คืนข้อมูลเดิมของ ${j.building_name}?\nห้องที่ทีมงานสร้างจะถูกลบ และค่าที่ถูกแก้จะกลับเป็นค่าเดิม (การแก้ไขอื่นของคุณหลังจากนั้นจะยังอยู่)`;
         if (!window.confirm(ask)) return;
         void run('u:' + j.id, { action: 'rollback', import_id: j.id }, 'คืนข้อมูลเดิมแล้ว');
@@ -227,7 +229,7 @@ export default function SupportAccessTab({ ownerUid, buildings }: { ownerUid: st
                             </span>
                             {j.can_rollback && (
                                 <button type="button" className="btn btn-outline" style={{ marginLeft: 'auto' }} onClick={() => undo(j)} disabled={busy === 'u:' + j.id}>
-                                    {busy === 'u:' + j.id ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />} {j.kind === 'create_property' ? 'ลบสาขานี้' : 'คืนข้อมูลเดิม'}
+                                    {busy === 'u:' + j.id ? <Loader2 size={14} className="spin" /> : <RotateCcw size={14} />} {j.kind === 'create_property' ? 'ลบสาขานี้' : j.kind === 'remove_property' ? 'คืนสาขานี้' : 'คืนข้อมูลเดิม'}
                                 </button>
                             )}
                         </div>

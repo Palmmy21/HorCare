@@ -100,10 +100,10 @@ const PLANS: Plan[] = [
         ],
     },
     {
-        id: 'large', name: 'HorCare', icon: Building2, roomRange: 'ไม่จำกัดห้อง · 3 สาขา',
+        id: 'large', name: 'HorCare', icon: Building2, roomRange: 'ไม่จำกัดห้อง · 5 สาขา',
         monthlyPrice: CHECKOUT_AMOUNTS.monthly_large, yearlyPrice: CHECKOUT_AMOUNTS.yearly_large, originalYearlyPrice: 4788,
         features: [
-            'ห้องไม่จำกัด · สูงสุด 3 สาขา',
+            'ห้องไม่จำกัด · สูงสุด 5 สาขา',
             'ผู้ช่วย AI ส่วนตัว "น้องแคร์"',
             'ตรวจสอบสลิปอัตโนมัติด้วย AI',
             'จดมิเตอร์ไฟ / น้ำ + ออกบิลอัตโนมัติ',
