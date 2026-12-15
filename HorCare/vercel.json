@@ -20,6 +20,7 @@
     { "source": "/api/line-market-webhook", "destination": "/api/line-market-webhook" },
     { "source": "/api/line-staff-webhook", "destination": "/api/line-staff-webhook" },
     { "source": "/api/line-pos-webhook", "destination": "/api/line-pos-webhook" },
+    { "source": "/api/line-support-webhook", "destination": "/api/line-support-webhook" },
     { "source": "/api/line-team-webhook/:id", "destination": "/api/line-team-webhook?id=:id" },
     { "source": "/api/payment-webhook", "destination": "/api/payment-webhook" },
     { "source": "/api/cron-check-expiry", "destination": "/api/cron-check-expiry" },
@@ -34,6 +35,7 @@
     { "path": "/api/remind-bills", "schedule": "0 2 * * *" },
     { "path": "/api/remind-parcels", "schedule": "30 2 * * *" },
     { "path": "/api/cron-check-expiry", "schedule": "0 1 * * *" },
-    { "path": "/api/auto-post", "schedule": "30 1 * * *" }
+    { "path": "/api/auto-post", "schedule": "30 1 * * *" },
+    { "path": "/api/support-digest", "schedule": "0 1 * * *" }
   ]
 }
