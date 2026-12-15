@@ -45,6 +45,7 @@ describe('search', () => {
     expect(searchManual('').length).toBe(MANUAL_SECTIONS.length);
     expect(searchManual('ขาจร').slice(0, 2).map(s => s.id)).toEqual(expect.arrayContaining(['walkins', 'line-walkin']));
     expect(searchManual('สลิป').map(s => s.id)).toContain('payments');
+    expect(searchManual('ทีมงาน HorCare').map(s => s.id)).toContain('support-access');
     expect(searchManual('ขาจร ล็อก').every(s => sectionText(s).includes('ล็อก'))).toBe(true);
     expect(searchManual('zzzz-ไม่มีคำนี้')).toEqual([]);
   });

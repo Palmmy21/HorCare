@@ -172,7 +172,7 @@ export default function SupportAccessTab({ ownerUid, buildings }: { ownerUid: st
                 />
                 <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem' }}>
                     <input type="checkbox" checked={accepted} onChange={e => setAccepted(e.target.checked)} />
-                    ฉันอ่านเงื่อนไขข้างบนแล้ว และยินยอมให้ทีมงาน HorCare นำเข้าข้อมูลตามนี้
+                    ฉันอ่านเงื่อนไขข้างบนแล้ว และยินยอมให้ทีมงาน HorCare ทำงานที่เลือกไว้ตามนี้
                 </label>
                 <div>
                     <button type="button" className="btn btn-primary" onClick={give} disabled={!canGive || busy === 'grant'}>
