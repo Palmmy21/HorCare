@@ -11,7 +11,7 @@ import {
     type ColumnMapping, type ImportField, type ImportProblem, type ImportRecord,
 } from '../../shared/importMapping';
 import {
-    grantAllowsNewProperty, grantScopes, SUPPORT_BUILDING_TYPES, SUPPORT_ROLLBACK_DAYS, SUPPORT_SCOPE_TH,
+    grantAllowsNewProperty, grantScopes, grantStatusAt, SUPPORT_BUILDING_TYPES, SUPPORT_ROLLBACK_DAYS, SUPPORT_SCOPE_TH,
     type SupportGrant, type SupportImportJob,
 } from '../../shared/supportAccess';
 import SupportEditRooms from './SupportEditRooms';
@@ -82,14 +82,28 @@ export default function SupportImportPanel() {
     }, []);
     useEffect(() => { void load(); }, [load]);
 
-    const options = useMemo(() => grants.flatMap(g => g.building_ids.map(bid => ({
+    // A grant that runs out while this page is open disappears at once, with what was shown for it.
+    const [now, setNow] = useState(() => Date.now());
+    useEffect(() => {
+        const t = window.setInterval(() => setNow(Date.now()), 15_000);
+        return () => window.clearInterval(t);
+    }, []);
+    const liveGrants = useMemo(() => grants.filter(g => grantStatusAt(g, now) === 'active'), [grants, now]);
+    useEffect(() => {
+        if (liveGrants.length < grants.length) {
+            toast('สิทธิ์ของลูกค้าบางรายหมดเวลาแล้ว ข้อมูลของรายนั้นถูกปิดจากหน้านี้');
+            void load();
+        }
+    }, [liveGrants.length, grants.length, load]);
+
+    const options = useMemo(() => liveGrants.flatMap(g => g.building_ids.map(bid => ({
         key: `${g.id}|${bid}`, grant: g, buildingId: bid,
         label: `${g.owner_name || g.owner_email} · ${g.building_names[bid] ?? bid} (ถึง ${when(g.expires_at_ms)})`,
-    }))), [grants]);
+    }))), [liveGrants]);
     const chosen = options.find(o => o.key === target) ?? null;
     const chosenScopes = chosen ? grantScopes(chosen.grant) : [];
     const activeMode = chosenScopes.includes(mode) ? mode : chosenScopes.includes('import') ? 'import' : 'edit';
-    const branchGrants = useMemo(() => grants.filter(g => grantAllowsNewProperty(g, Date.now())), [grants]);
+    const branchGrants = useMemo(() => liveGrants.filter(g => grantAllowsNewProperty(g, now)), [liveGrants, now]);
 
     const createBranch = async () => {
         const g = branchGrants.find(x => x.id === branchGrant);
@@ -276,6 +290,22 @@ export default function SupportImportPanel() {
                                 พร้อมนำเข้า {parsed.records.length} ห้อง
                                 {parsed.records.some(r => r.building_name) && ' (คอลัมน์ตึก/อาคารจะไม่ถูกใช้ ทุกห้องเข้าที่พักที่เลือก)'}
                             </div>
+                            {parsed.records.length > 0 && (
+                                <div style={{ overflowX: 'auto' }}>
+                                    <table aria-label="ตัวอย่างข้อมูลที่อ่านได้ 5 แถวแรก" style={{ fontSize: '0.75rem', borderCollapse: 'collapse', minWidth: 520 }}>
+                                        <caption style={{ textAlign: 'left', ...muted }}>ตัวอย่าง 5 แถวแรก ตรวจว่าตัวเลขอยู่ถูกช่องก่อนนำเข้า</caption>
+                                        <thead><tr>{['ห้อง', 'ชั้น', 'ค่าเช่า', 'มัดจำ', 'มิเตอร์ไฟ', 'มิเตอร์น้ำ', 'ผู้เช่า', 'วันเข้า'].map(h => <th key={h} style={{ textAlign: 'left', padding: '2px 6px' }}>{h}</th>)}</tr></thead>
+                                        <tbody>
+                                            {parsed.records.slice(0, 5).map(r => (
+                                                <tr key={r.line}>
+                                                    {[r.room_number, r.floor, r.rent_amount, r.deposit_amount, r.current_meter_elec, r.current_meter_water, r.tenant?.full_name, r.tenant?.move_in_date]
+                                                        .map((v, i) => <td key={i} style={{ padding: '2px 6px', borderTop: '1px solid var(--color-gray-200)' }}>{v ?? '–'}</td>)}
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            )}
                             {parsed.problems.length > 0 && (
                                 <ul style={{ margin: 0, paddingLeft: '1.2rem', fontSize: '0.75rem', color: '#B45309' }}>
                                     {parsed.problems.slice(0, 20).map(p => <li key={`${p.line}-${p.message}`}>แถว {p.line}: {p.message}</li>)}

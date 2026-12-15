@@ -342,4 +342,27 @@ describe('jobs the owner ticks: new branches, edits, reading', () => {
         expect(JSON.stringify(r.body)).not.toContain('U-tenant');
         expect(listPaths(`users/${OWNER}/audit_logs`).map(p => (read(p) as any).action)).toContain('VIEW');
     });
+
+    it('once a grant runs out or is revoked, every admin job is refused until the owner grants again', async () => {
+        const id = (await full()).body.grant.id;
+        const made = await edit(id, [{ room_id: 'room_old', room: { rent_amount: 5000 } }]);
+        expect(made.statusCode).toBe(200);
+        const tryAll = async (gid: string) => [
+            (await call({ action: 'read_property', grant_id: gid, building_id: BLD }, ADMIN)).statusCode,
+            (await edit(gid, [{ room_id: 'room_old', room: { rent_amount: 1 } }], 'edit-0000009')).statusCode,
+            (await newBranch(gid, 'nb-0000009')).statusCode,
+            (await importAs(gid, { dry_run: true })).statusCode,
+            (await call({ action: 'rollback', import_id: made.body.import.id }, ADMIN)).statusCode,
+        ];
+        seed(`support_grants/${id}`, { ...(read(`support_grants/${id}`) as object), expires_at_ms: Date.now() - 1 });
+        expect(await tryAll(id)).toEqual([403, 403, 403, 403, 403]);
+        expect((await call({ action: 'admin_list' }, ADMIN)).body.grants).toHaveLength(0);
+
+        const again = (await full()).body.grant.id;
+        expect((await call({ action: 'read_property', grant_id: again, building_id: BLD }, ADMIN)).statusCode).toBe(200);
+        expect((await call({ action: 'revoke', grant_id: again }, OWNER)).statusCode).toBe(200);
+        expect(await tryAll(again)).toEqual([403, 403, 403, 403, 403]);
+        // the owner can still undo what was done while the grant lasted
+        expect((await call({ action: 'rollback', import_id: made.body.import.id }, OWNER)).statusCode).toBe(200);
+    });
 });
