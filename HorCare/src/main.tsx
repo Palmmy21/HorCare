@@ -1,16 +1,34 @@
+import { lazy, Suspense } from 'react'
 import { createRoot } from 'react-dom/client'
 import './index.css'
 import App from './App.tsx'
 import ErrorBoundary from './components/ErrorBoundary.tsx'
-import TenantPortalPage from './components/TenantPortal/TenantPortalPage.tsx'
-import TenantGateway from './components/TenantPortal/TenantGateway.tsx'
-import StaffWorkPage from './components/WorkOrders/StaffWorkPage.tsx'
-import WalkInPage from './components/Market/WalkInPage.tsx'
-import ListingPage from './components/Listing/ListingPage.tsx'
-import StaffPortalPage from './components/StaffPortal/StaffPortalPage.tsx'
-import StaffGuidePage from './components/StaffPortal/StaffGuidePage.tsx'
-import PosCarePage from './components/PosCare/PosCarePage.tsx'
-import UnitOwnerSummary from './components/Leasing/UnitOwnerSummary.tsx'
+import { LOGO_SRC } from './utils/brand'
+
+// Each of these opens from its own link (LINE, QR, a shared page). Loaded on demand, so the owner app does not download
+// the tenant portal, the staff pages and POS, and a tenant does not download the owner app's pages.
+const TenantPortalPage = lazy(() => import('./components/TenantPortal/TenantPortalPage.tsx'))
+const TenantGateway = lazy(() => import('./components/TenantPortal/TenantGateway.tsx'))
+const StaffWorkPage = lazy(() => import('./components/WorkOrders/StaffWorkPage.tsx'))
+const WalkInPage = lazy(() => import('./components/Market/WalkInPage.tsx'))
+const ListingPage = lazy(() => import('./components/Listing/ListingPage.tsx'))
+const StaffPortalPage = lazy(() => import('./components/StaffPortal/StaffPortalPage.tsx'))
+const StaffGuidePage = lazy(() => import('./components/StaffPortal/StaffGuidePage.tsx'))
+const PosCarePage = lazy(() => import('./components/PosCare/PosCarePage.tsx'))
+const UnitOwnerSummary = lazy(() => import('./components/Leasing/UnitOwnerSummary.tsx'))
+
+// The same splash as index.html and App.tsx, so the screen does not change while a page's code arrives.
+// eslint-disable-next-line react-refresh/only-export-components
+function SplashFallback() {
+  return (
+    <div className="splash-screen">
+      <div className="splash-logo-container" role="progressbar" aria-label="กำลังโหลด">
+        <img src={LOGO_SRC} alt="HorCare" width={88} height={88} />
+      </div>
+      <div className="splash-text">กำลังโหลด...</div>
+    </div>
+  )
+}
 
 // ── A new version was deployed while this tab was open → reload once ─────────
 // The page still points at the previous build's code-split files, which no longer exist, so opening a page loaded on
@@ -95,7 +113,9 @@ import { Toaster } from 'react-hot-toast';
 // Firestore's Watch stream can handle, triggering INTERNAL ASSERTION errors.
 createRoot(document.getElementById('root')!).render(
   <ErrorBoundary>
-    <Root />
+    <Suspense fallback={<SplashFallback />}>
+      <Root />
+    </Suspense>
     <Toaster position="top-center" toastOptions={{ duration: 4000, style: { background: '#333', color: '#fff', borderRadius: '12px', fontSize: '14px', fontWeight: 500 } }} />
   </ErrorBoundary>,
 )

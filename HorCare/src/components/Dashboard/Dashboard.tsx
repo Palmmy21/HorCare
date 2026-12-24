@@ -1,15 +1,16 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, lazy, Suspense } from 'react';
 import {
     Zap, Droplets, Home, CheckCircle2, Clock, Gauge, Send,
     SlidersHorizontal, X, ChevronRight, Bot,
 } from 'lucide-react';
-import { collection, onSnapshot } from 'firebase/firestore';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db } from '../../firebase/config';
 import type { DormConfig, MonthlyBill, PaymentStatus, Expense, Room, MaintenanceRequest, CleaningRequest } from '../../types';
 import { formatCurrency, formatMonthThai, getPreviousMonth } from '../../utils/calculations';
 import { useDashboardPrefs, WIDGET_LABELS, type WidgetId } from '../../hooks/useDashboardPrefs';
 import { getWorkspaceTerms } from '../../utils/workspaceTerminology';
-import NongCarePanel from '../NongCare/NongCarePanel';
+// the AI panel pulls in react-markdown; load it after the dashboard is on screen
+const NongCarePanel = lazy(() => import('../NongCare/NongCarePanel'));
 import RoomStatusDashboard from '../RoomManagement/RoomStatusDashboard';
 import { BarChart, DonutChart, Legend, NetChart } from '../Accounting/charts';
 import { useCountUp } from '../../hooks/useCountUp';
@@ -101,17 +102,23 @@ export default function Dashboard({
         layer: 'occupancy', terms,
     });
 
-    // ── Fetch expenses (last 6+ months) ──────────────────────────────────────
+    // ── Fetch expenses: only the 6 months the charts show (current month and the 5 before it) ──
+    // `date` is 'YYYY-MM-DD', so a text range on it works with the automatic single-field index.
+    const expensesFrom = useMemo(() => {
+        let m = currentMonth;
+        for (let i = 0; i < 5; i++) m = getPreviousMonth(m);
+        return `${m}-01`;
+    }, [currentMonth]);
     const [expenses, setExpenses] = useState<Expense[]>([]);
     useEffect(() => {
         if (!uid || !buildingId) return;
         const unsub = onSnapshot(
-            collection(db, `users/${uid}/buildings/${buildingId}/expenses`),
+            query(collection(db, `users/${uid}/buildings/${buildingId}/expenses`), where('date', '>=', expensesFrom)),
             snap => setExpenses(snap.docs.map(d => ({ ...d.data(), id: d.id } as Expense))),
             () => {},
         );
         return unsub;
-    }, [uid, buildingId]);
+    }, [uid, buildingId, expensesFrom]);
 
 
     // ── Expense stats for current month ──────────────────────────────────────
@@ -297,6 +304,7 @@ export default function Dashboard({
             </div>
 
             {activeTab === 'ai' ? (
+                <Suspense fallback={null}>
                 <NongCarePanel
                     contextData={aiContext}
                     isPro={isProOrAbove(license)}
@@ -304,6 +312,7 @@ export default function Dashboard({
                     ownerUid={uid}
                     buildingId={buildingId}
                 />
+                </Suspense>
             ) : (
             <div className="dash-grid">
                 {/* ── Money: how much is in, who still owes ── */}

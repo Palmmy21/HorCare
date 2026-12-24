@@ -359,7 +359,7 @@ function MembersTab({ ownerUid, buildings }: SecurityPageProps) {
 
 export default function SecurityPage(props: SecurityPageProps) {
     const [tab, setTab] = useState<Tab>('log');
-    const { openCount } = useSecurityAlerts(props.ownerUid, props.buildings.map(b => b.id));
+    const { openCount } = useSecurityAlerts(props.ownerUid, props.buildings.map(b => b.id), { openOnly: true });
     const tabs: { id: Tab; label: string; icon: React.ElementType }[] = [
         { id: 'log', label: 'ประวัติการใช้งาน', icon: ScrollText },
         { id: 'members', label: 'สมาชิกและสิทธิ์', icon: Users },

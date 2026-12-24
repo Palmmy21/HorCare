@@ -29,8 +29,9 @@ export default defineConfig(({ mode, command }) => {
           // Firebase SDK — large but shared across the whole app; cache separately
           'firebase-core': ['firebase/app', 'firebase/auth', 'firebase/firestore'],
           'firebase-extra': ['firebase/storage', 'firebase/messaging'],
-          // PDF / image export — only needed when user clicks "export"
-          'pdf-export': ['jspdf', 'jspdf-autotable', 'html2canvas', 'html-to-image'],
+          // PDF / image export (jspdf, html2canvas, html-to-image) is deliberately NOT a manual chunk: listing it here
+          // made the first page download it (~180 KB gzipped) although only "export"/print needs it. Left alone, Rollup
+          // puts it in the lazy chunks that import it.
           // QR code generation
           'qr': ['qrcode.react', 'promptpay-qr'],
           // React runtime

@@ -35,9 +35,9 @@ import { UNIT_CATEGORY_LABELS, categoriesInUse, categoryOf, unitHasMeters, type 
 // Core pages — always needed, load eagerly
 import Dashboard from './components/Dashboard/Dashboard';
 import QuickStart from './components/Dashboard/QuickStart';
-import RoomManagement from './components/RoomManagement/RoomManagement';
+const RoomManagement = lazy(() => import('./components/RoomManagement/RoomManagement'));
 import MeterRecording from './components/MeterRecording/MeterRecording';
-import Settings from './components/Settings/Settings';
+const Settings = lazy(() => import('./components/Settings/Settings'));
 import LoginPage from './components/Auth/LoginPage';
 import GuestHome from './components/Guest/GuestHome';
 import { canStartTrial, effectiveLicense, START_TRIAL_KEY, TRIAL_DAYS, trialDaysLeft } from './shared/trial';
@@ -147,7 +147,8 @@ function App() {
   
   useEffect(() => {
     // a short floor so a fast load still shows the orbiting splash for a moment instead of flashing it
-    const timer = setTimeout(() => setMinSplashDone(true), 1200);
+    // 300 ms is enough to avoid a flash; it used to be 1200 ms, which every sign-in had to wait out.
+    const timer = setTimeout(() => setMinSplashDone(true), 300);
     return () => clearTimeout(timer);
   }, []);
 
@@ -568,6 +569,8 @@ function App() {
   const { requests: _maintenanceReqs } = useMaintenanceRequests(
     maidSession ? null : effectiveUid,
     effectiveBuildingId,
+    undefined,
+    { activeOnly: true },
   );
   const pendingMaintenanceCount = _maintenanceReqs.filter(
     r => r.status === 'open' || r.status === 'in_progress'
@@ -577,6 +580,9 @@ function App() {
   const { requests: cleaningRequests } = useCleaningRequests(
     effectiveUid,
     effectiveBuildingId,
+    undefined,
+    undefined,
+    { activeOnly: true },
   );
   const pendingCleaningCount = cleaningRequests.filter(r => r.status === 'pending').length;
 
@@ -587,7 +593,7 @@ function App() {
   const { threads: lineThreads, unreadTotal: unreadMessages, loading: threadsLoading, error: threadsError } =
     useLineThreads(maidSession ? null : (orgUid || null), maidSession ? null : activeBuildingId);
   // Open security alerts (new LINE bindings etc.) — badge on the Security menu item
-  const { openCount: openSecurityAlerts } = useSecurityAlerts(maidSession ? null : (orgUid || null), buildings.map(b => b.id));
+  const { openCount: openSecurityAlerts } = useSecurityAlerts(maidSession ? null : (orgUid || null), buildings.map(b => b.id), { openOnly: true });
 
   // Stock badge — real-time count of items below minimum quantity
   const { items: _stockItems } = useStockItems(maidSession ? null : effectiveUid, effectiveBuildingId);

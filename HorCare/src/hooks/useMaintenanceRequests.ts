@@ -1,14 +1,24 @@
 import { useEffect, useState } from 'react';
-import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, query, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, or, query, where } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { MaintenanceRequest, MaintenancePartUsed, StockItem, Asset, AssetCondition, Vendor } from '../types';
 import { raiseTeamAlert } from '../utils/alerts';
+
+/** Statuses that still need someone (badges, floor plan). */
+export const ACTIVE_MAINTENANCE_STATUSES = ['open', 'in_progress'] as const;
+/** With activeOnly, closed jobs are still listened to for this long after their last change, so a job closed while the
+ *  app is open still shows its status pop-up (SlipNotificationToast) before it drops out of the list. */
+export const RECENTLY_CHANGED_MS = 3 * 24 * 60 * 60 * 1000;
 
 export function useMaintenanceRequests(
   uid: string | null,
   buildingId: string | null,
   roomId?: string,
+  /** activeOnly: only open / in-progress jobs plus those changed in the last few days, instead of every job ever filed
+   *  (the app shell only needs badges and status pop-ups; the Maintenance page still reads them all). */
+  opts?: { activeOnly?: boolean },
 ) {
+  const activeOnly = !!opts?.activeOnly && !roomId;
   const [requests, setRequests] = useState<MaintenanceRequest[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -18,7 +28,12 @@ export function useMaintenanceRequests(
     const col = collection(db, `users/${uid}/buildings/${buildingId}/maintenance`);
     const q = roomId
       ? query(col, where('room_id', '==', roomId))
-      : query(col);
+      : activeOnly
+        ? query(col, or(
+            where('status', 'in', [...ACTIVE_MAINTENANCE_STATUSES]),
+            where('updated_at', '>=', new Date(Date.now() - RECENTLY_CHANGED_MS).toISOString()),
+          ))
+        : query(col);
 
     const unsub = onSnapshot(q,
       snap => {
@@ -33,7 +48,7 @@ export function useMaintenanceRequests(
       (err) => { console.error('Maintenance onSnapshot error:', err); setLoading(false); },
     );
     return unsub;
-  }, [uid, buildingId, roomId]);
+  }, [uid, buildingId, roomId, activeOnly]);
 
   const buildingPath = uid && buildingId ? `users/${uid}/buildings/${buildingId}` : null;
 

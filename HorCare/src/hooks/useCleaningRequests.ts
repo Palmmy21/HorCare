@@ -1,17 +1,24 @@
 import { useEffect, useState, useCallback } from 'react';
 import {
-  collection, doc, onSnapshot, addDoc, updateDoc, deleteDoc, query, where
+  collection, doc, onSnapshot, addDoc, updateDoc, deleteDoc, or, query, where
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import type { CleaningRequest, CleaningStatus } from '../types';
 import { raiseTeamAlert } from '../utils/alerts';
+import { RECENTLY_CHANGED_MS } from './useMaintenanceRequests';
+
+/** Statuses of housekeeping jobs that still need someone (badges, floor plan). */
+export const ACTIVE_CLEANING_STATUSES: CleaningStatus[] = ['open', 'pending', 'assigned', 'in_progress'];
 
 export function useCleaningRequests(
   uid: string | null,
   buildingId: string | null,
   roomId?: string,
   maidId?: string,
+  /** activeOnly: only jobs still to do plus those changed in the last few days (see useMaintenanceRequests). */
+  opts?: { activeOnly?: boolean },
 ) {
+  const activeOnly = !!opts?.activeOnly && !roomId;
   const [requests, setRequests] = useState<CleaningRequest[]>([]);
   const [loaded, setLoaded] = useState(false);
   /** Loading only while there is something to load; with no property selected there is nothing to wait for. */
@@ -21,7 +28,12 @@ export function useCleaningRequests(
     if (!uid || !buildingId) return;
 
     const col = collection(db, `users/${uid}/buildings/${buildingId}/cleaning`);
-    let q = query(col);
+    let q = activeOnly
+      ? query(col, or(
+          where('status', 'in', ACTIVE_CLEANING_STATUSES),
+          where('updated_at', '>=', new Date(Date.now() - RECENTLY_CHANGED_MS).toISOString()),
+        ))
+      : query(col);
 
     if (roomId) {
       q = query(col, where('room_id', '==', roomId));
@@ -53,7 +65,7 @@ export function useCleaningRequests(
     );
 
     return unsub;
-  }, [uid, buildingId, roomId, maidId]);
+  }, [uid, buildingId, roomId, maidId, activeOnly]);
 
   const buildingPath = uid && buildingId ? `users/${uid}/buildings/${buildingId}` : null;
 
