@@ -11,6 +11,7 @@ import type { MonthlyBill } from '../src/types/index.js';
 import { authorize } from './_rbac.js';
 import { requireLinePlan } from './_plan-gate.js';
 import { SEND_BILLS_PERMISSION } from '../src/shared/permissions.js';
+import { sentPatch } from './_bill-send-mark.js';
 
 const PUSH_CONCURRENCY = 8;
 export const config = { maxDuration: 60 };
@@ -122,12 +123,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                     })
                 ];
 
-                await linePush(lineUserId, messages, await roomLineToken(roomData));
+                const token = await roomLineToken(roomData);
+                if (!token) throw new Error('ยังไม่ได้ตั้งค่า LINE OA ของห้องนี้'); // linePush does nothing without one
+                await linePush(lineUserId, messages, token);
                 
-                await billDoc.ref.update({ 
+                await billDoc.ref.update({
                     last_reminded_at: new Date().toISOString(),
                     reminder_count: admin.firestore.FieldValue.increment(1),
-                    is_notified: true 
+                    ...sentPatch(bill.total_bill), // the reminder carries the whole bill, so the room has it now
                 });
                 
                 sent++;

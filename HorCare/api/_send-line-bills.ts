@@ -13,6 +13,9 @@ import { autoPostSafe } from './_ledger-auto.js';
 import { authorize } from './_rbac.js';
 import { requireLinePlan } from './_plan-gate.js';
 import { SEND_BILLS_PERMISSION } from '../src/shared/permissions.js';
+import { needsSending } from '../src/shared/billSendStatus.js';
+
+import { missPatch, sentPatch } from './_bill-send-mark.js';
 
 async function fcmPushToOwner(uid: string, title: string, body: string) {
     try {
@@ -99,9 +102,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             // a branch with several places: the bill carries the name of the unit's own (src/shared/billIssuer.ts)
             const placeName = issuerFor(cfg.bill_customization, roomData?.building_name).name || dormName;
             const messages: object[] = [buildBillFlex(bill as MonthlyBill, placeName, dueDay, String(bill.month ?? month), { portalUrl, lang: roomLang, bilingual, secLang, pay, dueDate: resolveDueDate(bill, cfg.bill_customization, roomData) })];
-            await linePush(roomData?.line_user_id as string, messages, await roomLineToken(roomData)); // the OA this room linked through
-            await ref.update({ is_notified: true });
+            const token = await roomLineToken(roomData); // the OA this room linked through
+            // linePush quietly does nothing without a token: that must not read as "sent"
+            if (!token) throw new Error('ยังไม่ได้ตั้งค่า LINE OA ของห้องนี้');
+            await linePush(roomData?.line_user_id as string, messages, token);
+            await ref.update(sentPatch(bill.total_bill));
         };
+        /** Record what happened when a bill could not go out, so the billing screen can show it (src/shared/billSendStatus.ts). */
+        const recordMiss = (ref: FirebaseFirestore.DocumentReference, status: 'failed' | 'not_linked', error?: string) =>
+            ref.update(missPatch(status, error)).catch(e => console.error('sendLineBills: could not record the miss', errorInfo(e).message));
 
         if (billId) {
             const billDoc = await db.doc(`users/${uid}/buildings/${building_id}/bills/${billId}`).get();
@@ -115,19 +124,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             const roomData = roomSnap.data();
             const lineUserId = roomData?.line_user_id as string | undefined;
             if (!lineUserId) {
-                res.status(200).json({ data: { sent: 0, skipped: 1, reason: 'not_linked', results: [`⏭ ห้อง ${bill.room_number} (ยังไม่ลงทะเบียน LINE)`] } });
+                await recordMiss(billDoc.ref, 'not_linked');
+                res.status(200).json({ data: { sent: 0, skipped: 1, failed: 0, reason: 'not_linked', results: [`⏭ ห้อง ${bill.room_number} (ยังไม่ลงทะเบียน LINE)`] } });
                 return;
             }
             try {
                 await pushBill(billDoc.ref, bill, roomData);
             } catch (errRaw) {
                 console.error('Send one bill error:', errRaw);
+                await recordMiss(billDoc.ref, 'failed', errorInfo(errRaw).message);
                 res.status(502).json({ error: `ส่งบิลห้อง ${bill.room_number} ไม่สำเร็จ: ${errorInfo(errRaw).message}` });
                 return;
             }
             console.log(`sendLineBills uid=${uid} building=${building_id} bill=${billId} room=${bill.room_number} sent=1`);
             await autoPostSafe(uid, building_id);
-            res.status(200).json({ data: { sent: 1, skipped: 0, results: [`✅ ห้อง ${bill.room_number}`] } });
+            res.status(200).json({ data: { sent: 1, skipped: 0, failed: 0, results: [`✅ ห้อง ${bill.room_number}`] } });
             return;
         }
 
@@ -138,12 +149,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             db.collection(`users/${uid}/buildings/${building_id}/rooms`).get(),
         ]);
 
-        const billDocs = monthBillsSnap.docs.filter(d => d.data().is_saved === true);
+        // only_unsent: the rooms still waiting for this month's bill (never sent, failed, not on LINE yet, or whose amount
+        // changed after it went out), so pressing it again never sends a tenant the same bill twice
+        const onlyUnsent = bodyData.only_unsent === true;
+        const billDocs = monthBillsSnap.docs.filter(d => d.data().is_saved === true && (!onlyUnsent || needsSending(d.data())));
 
         console.log(`sendLineBills uid=${uid} building=${building_id} month=${month} month_bills=${monthBillsSnap.size} saved=${billDocs.length}`);
 
         if (billDocs.length === 0) {
-            res.status(200).json({ data: { sent: 0, skipped: 0, message: 'ไม่มีบิลที่บันทึกแล้วในเดือนนี้' } });
+            res.status(200).json({ data: { sent: 0, skipped: 0, failed: 0, message: onlyUnsent ? 'ทุกห้องที่มีบิลได้รับบิลเดือนนี้แล้ว' : 'ไม่มีบิลที่บันทึกแล้วในเดือนนี้' } });
             return;
         }
 
@@ -152,6 +166,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         let sent = 0;
         let skipped = 0;
+        let failed = 0;
         const results: string[] = [];
 
         await runPooled(billDocs, PUSH_CONCURRENCY, async (billDoc: FirebaseFirestore.QueryDocumentSnapshot) => {
@@ -162,6 +177,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (!lineUserId) {
                 skipped++;
                 results.push(`⏭ ห้อง ${bill.room_number} (ยังไม่ลงทะเบียน LINE)`);
+                await recordMiss(billDoc.ref, 'not_linked');
                 return;
             }
 
@@ -171,22 +187,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 results.push(`✅ ห้อง ${bill.room_number}`);
             } catch (errRaw) {
                 const err = errorInfo(errRaw);
+                failed++;
                 results.push(`❌ ห้อง ${bill.room_number}: ${err.message}`);
+                await recordMiss(billDoc.ref, 'failed', err.message);
             }
         });
 
-        console.log(`sendLineBills uid=${uid} building=${building_id} month=${month} sent=${sent} skipped=${skipped}`);
+        console.log(`sendLineBills uid=${uid} building=${building_id} month=${month} sent=${sent} skipped=${skipped} failed=${failed} only_unsent=${onlyUnsent}`);
 
-        if (sent > 0) {
+        if (sent > 0 || failed > 0) {
             await fcmPushToOwner(
                 uid,
-                `✅ ส่งบิลสำเร็จ ${sent} ห้อง`,
-                `เดือน ${month} · ข้ามไป ${skipped} ห้อง (ยังไม่ลงทะเบียน LINE)`,
+                failed > 0 ? `⚠️ ส่งบิลไม่สำเร็จ ${failed} ห้อง` : `✅ ส่งบิลสำเร็จ ${sent} ห้อง`,
+                `เดือน ${month} · ส่งแล้ว ${sent} ห้อง · ข้ามไป ${skipped} ห้อง (ยังไม่ลงทะเบียน LINE)${failed > 0 ? ` · ไม่สำเร็จ ${failed} ห้อง` : ''}`,
             );
         }
 
         await autoPostSafe(uid, building_id); // the bills just issued become receivables in the books
-        res.status(200).json({ data: { sent, skipped, results } });
+        res.status(200).json({ data: { sent, skipped, failed, results } });
 
     } catch (errorRaw) {
         console.error('Send bills error:', errorRaw);

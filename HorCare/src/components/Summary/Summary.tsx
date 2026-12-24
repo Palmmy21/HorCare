@@ -1,5 +1,5 @@
 import { rentOnMeterBill } from '../../utils/workspaceTerminology';
-import { useState, useRef } from 'react';
+import { useState, useRef, useMemo } from 'react';
 import { useBankAccounts } from '../../hooks/useBankAccounts';
 import {
     CheckCircle, XCircle, AlertTriangle,
@@ -28,6 +28,10 @@ import { adjustmentsTotal } from '../../shared/billAdjustments';
 import type { BillAdjustment } from '../../types';
 import type { InvoiceHeader } from '../../shared/invoiceTemplate';
 import MonthlyReport from './MonthlyReport';
+import BillSendStatusPanel, { SendStateBadge, type SendFilter } from './BillSendStatus';
+import { billSendState, billingWayOf, lastTryFailed, MISSING_STATES, NO_BILL_HINT, summarizeSendStates, type BillSendState } from '../../shared/billSendStatus';
+import { unitHasMeters } from '../../shared/unitCategory';
+import { useRoomOccupancy } from '../../hooks/useRoomOccupancy';
 import jsPDF from 'jspdf';
 import { toPng } from 'html-to-image';
 
@@ -59,6 +63,8 @@ interface SummaryProps {
     /** Issue rent-only bills (no meters) for units with no bill this month; omitted when this account may not. */
     onCreateRentBills?: (items: { room: Room; rent: number; prorate?: MonthlyBill['rent_prorate'] }[], month: string) => Promise<{ created: number; skipped: number }>;
     unitName?: string;
+    /** What this account may read to tell an empty room (no bill needed) from one still waiting; off = no room counts as empty. */
+    occupancyAccess?: { leasing: boolean; tenants: boolean };
 }
 
 export default function Summary({
@@ -79,6 +85,7 @@ export default function Summary({
     onEditBillHeader,
     onCreateRentBills,
     unitName = 'ห้อง',
+    occupancyAccess = { leasing: false, tenants: false },
 }: SummaryProps) {
     const [editingBillId, setEditingBillId] = useState<string | null>(null);
     const [editFocusHeader, setEditFocusHeader] = useState(false);
@@ -87,7 +94,8 @@ export default function Summary({
     const [showConfirm, setShowConfirm] = useState(false);
     const [isSending, setIsSending] = useState(false);
     const [lineStatus, setLineStatus] = useState<'idle' | 'sending' | 'done' | 'error'>('idle');
-    const [lineResult, setLineResult] = useState<{ sent: number; skipped: number; message?: string; results?: string[] } | null>(null);
+    const [lineResult, setLineResult] = useState<{ sent: number; skipped: number; failed?: number; message?: string; results?: string[] } | null>(null);
+    const [sendFilter, setSendFilter] = useState<SendFilter>('all');
     const [remindStatus, setRemindStatus] = useState<'idle' | 'sending' | 'done' | 'error'>('idle');
     const [remindResult, setRemindResult] = useState<{ sent: number; skipped: number; message?: string; results?: string[] } | null>(null);
     const [showLineUpgradeModal, setShowLineUpgradeModal] = useState(false);
@@ -121,7 +129,54 @@ export default function Summary({
         return !room?.line_user_id;
     }).length;
 
-    const handleSendLineBills = async () => {
+    // ── Has every room had this month's bill? (src/shared/billSendStatus.ts) ──
+    const activeRooms = useMemo(() => rooms.filter(r => r.is_active), [rooms]);
+    // empty rooms need no bill: read occupancy only when some room has none, so a fully billed month costs no extra reads
+    const someWithoutBill = activeRooms.some(r => !monthBills.some(b => b.room_id === r.id && b.is_saved));
+    const { byRoom: occupancy } = useRoomOccupancy(uid, buildingId, someWithoutBill ? activeRooms : [], {
+        leasing: someWithoutBill && occupancyAccess.leasing,
+        tenants: someWithoutBill && occupancyAccess.tenants,
+    });
+    const sendRows = useMemo(() => {
+        const out = new Map<string, { state: BillSendState; onLine: boolean; hint?: string }>();
+        for (const room of activeRooms) {
+            const bill = monthBills.find(b => b.room_id === room.id);
+            const occ = occupancy[room.id];
+            // empty only on real evidence (a contract, a profile or a hand-set status) and nobody on the room's LINE
+            const vacant = !room.line_user_id && occ?.status === 'vacant' && occ.source !== 'none';
+            const state = billSendState(bill, room, { vacant });
+            let hint: string | undefined;
+            if (state === 'no_bill') {
+                const r = getEffectiveRates(room, config);
+                hint = NO_BILL_HINT[billingWayOf(unitHasMeters(room, config.building_type), r.electricityConfig, r.waterConfig)];
+            } else if (state === 'failed' && bill?.line_send_error) hint = bill.line_send_error;
+            else if (state === 'changed' && bill?.line_sent_total != null) hint = `ส่งไป ${formatCurrency(bill.line_sent_total)} ตอนนี้ ${formatCurrency(bill.total_bill)}`;
+            else if (state === 'sent' && bill?.line_sent_at) hint = `ส่งเมื่อ ${new Date(bill.line_sent_at).toLocaleString('th-TH', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}`;
+            if (bill && state === 'sent' && lastTryFailed(bill)) hint = `ส่งซ้ำล่าสุดไม่สำเร็จ${bill.line_send_error ? `: ${bill.line_send_error}` : ''}`;
+            if (room.line_unreachable && room.line_user_id && state !== 'vacant') hint = [hint, 'ผู้เช่าบล็อกหรือยังไม่เพิ่มเพื่อน OA บิลอาจไม่ถึง'].filter(Boolean).join(' · ');
+            out.set(room.id, { state, onLine: !!room.line_user_id, hint });
+        }
+        return out;
+    }, [activeRooms, monthBills, occupancy, config]);
+    const sendSummary = useMemo(() => summarizeSendStates([...sendRows.values()]), [sendRows]);
+    const shownRooms = activeRooms.filter(room => {
+        if (sendFilter === 'all') return true;
+        const st = sendRows.get(room.id)?.state;
+        return sendFilter === 'missing' ? !!st && MISSING_STATES.includes(st) : st === sendFilter;
+    });
+    const sendCell = (roomId: string, short?: boolean) => {
+        const row = sendRows.get(roomId);
+        if (!row) return null;
+        return (
+            <>
+                <SendStateBadge state={row.state} short={short} />
+                {row.hint && <span className="send-state-hint">{row.hint}</span>}
+            </>
+        );
+    };
+
+    /** onlyUnsent (default): the rooms still waiting; a room that has this bill already is never sent it twice. */
+    const handleSendLineBills = async (onlyUnsent = true) => {
         if (!uid || !buildingId) return;
         setLineStatus('sending');
         setLineResult(null);
@@ -140,7 +195,8 @@ export default function Summary({
                 body: JSON.stringify({
                     owner_uid: uid,
                     building_id: buildingId,
-                    month: currentMonth
+                    month: currentMonth,
+                    only_unsent: onlyUnsent,
                 })
             });
 
@@ -348,12 +404,15 @@ export default function Summary({
                         {canSendBills && uid && buildingId && config.dorm_code && (
                             <button
                                     className={`btn btn-sm ${canSendLine ? 'btn-line' : 'btn-outline'}`}
-                                    onClick={canSendLine ? handleSendLineBills : () => setShowLineUpgradeModal(true)}
-                                    disabled={canSendLine && (lineStatus === 'sending' || remindStatus === 'sending')}
+                                    onClick={canSendLine ? () => handleSendLineBills(true) : () => setShowLineUpgradeModal(true)}
+                                    disabled={canSendLine && (lineStatus === 'sending' || remindStatus === 'sending' || sendSummary.sendableNow === 0)}
                                     style={canSendLine ? undefined : { opacity: 0.75 }}
+                                    title={sendSummary.sendableNow === 0
+                                        ? `ทุก${unitName}ที่ผูก LINE ได้รับบิลเดือนนี้แล้ว ส่งซ้ำรายห้องได้ที่ปุ่ม "ส่งอีกครั้ง"`
+                                        : `ส่งบิลทาง LINE ให้ ${sendSummary.sendableNow} ${unitName}ที่ยังไม่ได้รับ ${unitName}ที่ได้รับแล้วไม่ถูกส่งซ้ำ`}
                                 >
                                     {canSendLine ? <MessageCircle size={15} /> : <Lock size={15} />}
-                                    {lineStatus === 'sending' ? 'กำลังส่ง...' : 'ส่งบิลผ่าน LINE'}
+                                    {lineStatus === 'sending' ? 'กำลังส่ง...' : sendSummary.counts.sent > 0 && sendSummary.sendableNow > 0 ? `ส่งบิลผ่าน LINE (${sendSummary.sendableNow} ${unitName}ที่เหลือ)` : 'ส่งบิลผ่าน LINE'}
                                 </button>
                         )}
                         {canSendBills && uid && buildingId && config.dorm_code && (
@@ -380,8 +439,9 @@ export default function Summary({
                     {lineStatus === 'done' && lineResult && (
                         <div className="line-send-result success">
                             <CheckCircle size={14} />
-                            ส่งสำเร็จ {lineResult.sent} ห้อง
+                            {lineResult.message ?? `ส่งสำเร็จ ${lineResult.sent} ห้อง`}
                             {lineResult.skipped > 0 && ` · ข้าม ${lineResult.skipped} ห้อง`}
+                            {(lineResult.failed ?? 0) > 0 && ` · ไม่สำเร็จ ${lineResult.failed} ห้อง`}
                             {lineResult.results && lineResult.results.length > 0 && (
                                 <span style={{ fontSize: '0.72rem', opacity: 0.85 }}> · {lineResult.results.join(' · ')}</span>
                             )}
@@ -451,6 +511,20 @@ export default function Summary({
                 </div>
             </div>
 
+            {activeRooms.length > 0 && (
+                <BillSendStatusPanel
+                    summary={sendSummary}
+                    filter={sendFilter}
+                    onFilter={setSendFilter}
+                    unitName={unitName}
+                    onSendMissing={canSendBills && uid && buildingId && config.dorm_code
+                        ? (canSendLine ? () => handleSendLineBills(true) : () => setShowLineUpgradeModal(true))
+                        : undefined}
+                    sending={lineStatus === 'sending'}
+                    lineLocked={!canSendLine}
+                />
+            )}
+
             {/* Summary Table */}
             <div className="card mb-6">
                 <div className="card-header">
@@ -470,6 +544,11 @@ export default function Summary({
                     </div>
                 ) : (
                     <>
+                        {shownRooms.length === 0 && (
+                            <p className="text-muted" style={{ padding: '1rem', textAlign: 'center' }}>
+                                ไม่มี{unitName}ในสถานะนี้ <button type="button" className="btn btn-outline btn-sm" onClick={() => setSendFilter('all')}>ดูทั้งหมด</button>
+                            </p>
+                        )}
                         {/* Desktop Table */}
                         <div className="table-container summary-table-desktop">
                             <table className="table">
@@ -486,7 +565,7 @@ export default function Summary({
                                     </tr>
                                 </thead>
                                 <tbody>
-                                    {rooms.filter(r => r.is_active).map(room => {
+                                    {shownRooms.map(room => {
                                         const bill = monthBills.find(b => b.room_id === room.id);
                                         const hasBill = !!bill;
                                         return (
@@ -542,24 +621,11 @@ export default function Summary({
                                                                 <Lock size={12} />
                                                                 ปิดยอดแล้ว
                                                             </span>
-                                                        ) : (
-                                                            <span className="badge badge-success">
-                                                                <CheckCircle size={12} />
-                                                                พร้อมส่ง
-                                                            </span>
-                                                        )}
-                                                        {bill.is_notified && (
-                                                            <span className="badge" style={{ background: '#E8F5E9', color: '#15803D', borderColor: '#a7ddbb' }}>
-                                                                <MessageCircle size={12} />
-                                                                ส่ง LINE แล้ว
-                                                            </span>
-                                                        )}
+                                                        ) : null}
+                                                        {sendCell(room.id)}
                                                     </div>
                                                 ) : (
-                                                    <span className="badge badge-warning">
-                                                        <AlertTriangle size={12} />
-                                                        รอบันทึก
-                                                    </span>
+                                                    <div className="flex flex-col gap-1 items-center">{sendCell(room.id)}</div>
                                                 )}
                                             </td>
                                             <td className="text-center">
@@ -624,7 +690,7 @@ export default function Summary({
 
                         {/* Mobile Cards */}
                         <div className="summary-cards-mobile">
-                            {rooms.filter(r => r.is_active).map(room => {
+                            {shownRooms.map(room => {
                                 const bill = monthBills.find(b => b.room_id === room.id);
                                 const hasBill = !!bill;
                                 return (
@@ -636,18 +702,10 @@ export default function Summary({
                                                 <>
                                                     {bill.is_locked ? (
                                                         <span className="badge badge-success"><Lock size={12} /> ปิดยอด</span>
-                                                    ) : (
-                                                        <span className="badge badge-success"><CheckCircle size={12} /> พร้อมส่ง</span>
-                                                    )}
-                                                    {bill.is_notified && (
-                                                        <span className="badge" style={{ background: '#E8F5E9', color: '#15803D', borderColor: '#a7ddbb' }}>
-                                                            <MessageCircle size={12} /> ส่งแล้ว
-                                                        </span>
-                                                    )}
+                                                    ) : null}
+                                                    {sendCell(room.id, true)}
                                                 </>
-                                            ) : (
-                                                <span className="badge badge-warning"><AlertTriangle size={12} /> รอบันทึก</span>
-                                            )}
+                                            ) : sendCell(room.id, true)}
                                         </div>
                                     </div>
                                     <div className="summary-bill-card-body">

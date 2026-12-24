@@ -286,6 +286,15 @@ export interface MonthlyBill {
   is_saved: boolean;
   is_locked: boolean;
   is_notified: boolean;
+  // ── LINE send record (api/_bill-send-mark.ts; read by src/shared/billSendStatus.ts) ──
+  /** ISO time of the last successful LINE send of this bill (or a reminder carrying it). */
+  line_sent_at?: string | null;
+  /** total_bill at that send: another total now = the amount changed after it went out. */
+  line_sent_total?: number | null;
+  /** The last try: sent, failed (LINE refused) or not_linked (skipped, the room is not on LINE). */
+  line_send_status?: 'sent' | 'failed' | 'not_linked' | null;
+  line_send_attempted_at?: string | null;
+  line_send_error?: string | null;
   created_at: string;
   updated_at: string;
   tenant_count?: number; // Snapshot of tenant count at time of billing

@@ -1735,6 +1735,7 @@ function App() {
             onEditBillHeader={staffPermissions === null || staffPermissions.includes('payment.update') ? updateBillHeader : undefined}
             onCreateRentBills={collectionStyle === 'monthly' && (staffPermissions === null || staffPermissions.includes('meter.record')) ? createRentBills : undefined}
             unitName={terms.unitName}
+            occupancyAccess={{ leasing: canOpenView('leasing', staffPermissions), tenants: canOpenView('tenants', staffPermissions) }}
           />
         )}
 

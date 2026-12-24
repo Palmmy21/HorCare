@@ -146,3 +146,42 @@ describe('sending the whole month', () => {
         expect((await send({ building_id: BLD })).statusCode).toBe(400);
     });
 });
+
+describe('what each room records about its bill going out', () => {
+    it('a sent bill keeps when and for which amount; a miss says why', async () => {
+        await send({ building_id: BLD, month: '2026-11' });
+        const b101 = read(`${B}/bills/2026-11_r101`);
+        expect(b101).toMatchObject({ is_notified: true, line_send_status: 'sent', line_sent_total: 3116 });
+        expect(typeof b101?.line_sent_at).toBe('string');
+        expect(read(`${B}/bills/2026-11_r103`)).toMatchObject({ line_send_status: 'not_linked' });
+        expect(read(`${B}/bills/2026-11_r103`)?.is_notified).toBeUndefined();
+    });
+
+    it('LINE refusing a room is recorded as failed, with the reason, and counted', async () => {
+        lineFails = true;
+        const res = await send({ building_id: BLD, month: '2026-11' });
+        expect(res.body).toMatchObject({ data: { sent: 0, skipped: 1, failed: 2 } });
+        expect(read(`${B}/bills/2026-11_r101`)).toMatchObject({ line_send_status: 'failed', line_send_error: 'LINE 400' });
+        expect(read(`${B}/bills/2026-11_r101`)?.is_notified).toBeUndefined();
+        lineFails = false;
+        await send({ building_id: BLD, bill_id: '2026-11_r101' });
+        const after = read(`${B}/bills/2026-11_r101`);
+        expect(after).toMatchObject({ is_notified: true, line_send_status: 'sent' });
+        expect(after?.line_send_error).toBeUndefined();
+    });
+
+    it('only_unsent never sends a room the same bill twice, but resends one whose amount changed', async () => {
+        seed(`${B}/bills/2026-11_r102`, bill('r102', { is_notified: true, line_sent_at: '2026-11-02T00:00:00.000Z', line_sent_total: 3116 }));
+        let res = await send({ building_id: BLD, month: '2026-11', only_unsent: true });
+        expect(res.body).toMatchObject({ data: { sent: 1, skipped: 1, failed: 0 } });
+        expect(pushed.map(p => p.to)).toEqual(['U101']);
+        pushed.length = 0;
+        res = await send({ building_id: BLD, month: '2026-11', only_unsent: true });
+        expect(pushed).toEqual([]);                            // 101 and 102 have it; 103 is not on LINE (skipped again)
+        expect(res.body).toMatchObject({ data: { sent: 0, skipped: 1 } });
+        seed(`${B}/bills/2026-11_r102`, bill('r102', { total_bill: 3300, is_notified: false, line_sent_at: '2026-11-02T00:00:00.000Z', line_sent_total: 3116 }));
+        await send({ building_id: BLD, month: '2026-11', only_unsent: true });
+        expect(pushed.map(p => p.to)).toEqual(['U102']);
+        expect(read(`${B}/bills/2026-11_r102`)).toMatchObject({ line_sent_total: 3300, is_notified: true });
+    });
+});
