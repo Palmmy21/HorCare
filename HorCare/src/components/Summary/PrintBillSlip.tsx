@@ -96,7 +96,9 @@ export default function PrintBillSlip({ bill, config, billDate, effectiveElecRat
                     {/* ค่าไฟ */}
                     <tr>
                         <td style={tdL}>
-                            {tBilingual('electricity', lang, isBilingual, secLang)} ({n(bill.elec_units)} {t('unit_label', lang)} × {elecRate})
+                            {tBilingual('electricity', lang, isBilingual, secLang)} {bill.elec_flat_amount != null
+                                ? `(เหมา ${n(bill.elec_flat_amount)}${(bill.elec_excess_units ?? 0) > 0 ? ` + ${n(bill.elec_excess_units ?? 0)} × ${n((bill.elec_excess_amount ?? 0) / Math.max(1, bill.elec_excess_units ?? 1))}` : ''})`
+                                : `(${n(bill.elec_units)} ${t('unit_label', lang)} × ${elecRate})`}
                             <div style={{ fontSize: 9, color: '#555' }}>{n(bill.prev_elec)} → {n(bill.curr_elec)}</div>
                         </td>
                         <td style={tdR}>{n(bill.elec_bill)}</td>

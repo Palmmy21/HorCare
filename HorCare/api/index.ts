@@ -64,6 +64,7 @@ async function dispatch(route: string | undefined, req: VercelRequest, res: Verc
         case 'tenant-link': return tenantLinkHandler(req, res);
         case 'portal': return (await import('./_portal.js')).default(req, res);
         case 'housekeepers': return (await import('./_housekeepers.js')).default(req, res);
+        case 'rates': return (await import('./_rates.js')).default(req, res);
         case 'auto-post': return autoPostHandler(req, res);
         // Heavy dependencies (XLSX writer, Supabase client) are loaded only when their route is called,
         // so they never slow the cold start of every other API route.

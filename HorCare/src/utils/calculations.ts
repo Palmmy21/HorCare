@@ -119,24 +119,51 @@ export function calculateWater(
 }
 
 /**
- * Get effective rates for a room (room override > room-type default > global config)
+ * Electricity billed flat (เหมาจ่าย): flat_price covers flat_limit_unit units, excess_unit_rate per unit above.
+ * Unlike water, not scaled by the number of tenants.
+ */
+export function calculateElectricityFlat(
+    prevReading: number,
+    currReading: number,
+    cfg: WaterConfig
+): { units: number; bill: number; flatAmount: number; excessUnits: number; excessAmount: number } {
+    const units = Math.max(0, currReading - prevReading);
+    const flatAmount = cfg.flat_price || 0;
+    const excessUnits = Math.max(0, units - (cfg.flat_limit_unit || 0));
+    const excessAmount = excessUnits * (cfg.excess_unit_rate || 0);
+    return { units, bill: flatAmount + excessAmount, flatAmount, excessUnits, excessAmount };
+}
+
+/** The default water setting a room falls back to when it has no rate of its own (dorm vs commercial). */
+export function defaultWaterConfigFor(room: Pick<Room, 'room_type'>, config: DormConfig): WaterConfig {
+    const isCommercial = (room.room_type || 'dormitory') === 'commercial';
+    // Resort and hotel buildings reuse commercial_water_config as their default rate
+    const isCommercialBuilding = ['commercial', 'resort', 'hotel', 'office', 'market'].includes(config.building_type);
+    return (isCommercial || isCommercialBuilding)
+        ? (config.commercial_water_config ?? config.water_config)
+        : config.water_config;
+}
+
+/**
+ * Get effective rates for a room (room override > room-type default > global config).
+ * Billing mode (คิดตามจริง / เหมาจ่าย): the room's own elec_mode / water_mode, else the property default's type.
+ * A room with its own water config (commercial custom rate) keeps it as is.
  */
 export function getEffectiveRates(
     room: Room,
     config: DormConfig
-): { electricityRate: number; waterConfig: WaterConfig } {
-    // Water config priority: room custom > room-type default > global
-    const isCommercial = (room.room_type || 'dormitory') === 'commercial';
-    // Resort and hotel buildings reuse commercial_water_config as their default rate
-    const isCommercialBuilding = ['commercial', 'resort', 'hotel', 'office', 'market'].includes(config.building_type);
-    const defaultWaterConfig = (isCommercial || isCommercialBuilding)
-        ? (config.commercial_water_config ?? config.water_config)
-        : config.water_config;
+): { electricityRate: number; waterConfig: WaterConfig; electricityConfig: WaterConfig } {
+    const defaultWater = defaultWaterConfigFor(room, config);
+    const waterConfig = room.custom_water_config
+        ?? (room.water_mode && room.water_mode !== defaultWater.type ? { ...defaultWater, type: room.water_mode } : defaultWater);
 
-    return {
-        electricityRate: room.custom_electricity_rate ?? config.electricity_rate,
-        waterConfig: room.custom_water_config ?? defaultWaterConfig
-    };
+    const electricityRate = room.custom_electricity_rate ?? config.electricity_rate;
+    const elecDefault = config.electricity_config ?? { type: 'normal' as const };
+    // a room with its own per-unit rate is metered unless it explicitly picked flat
+    const elecMode = room.elec_mode ?? (room.custom_electricity_rate != null ? 'normal' : elecDefault.type);
+    const electricityConfig: WaterConfig = { ...elecDefault, type: elecMode, unit_rate: electricityRate };
+
+    return { electricityRate, waterConfig, electricityConfig };
 }
 
 /**
@@ -154,12 +181,15 @@ export function calculateFullBill(
     roomWaterConfig?: WaterConfig,
     globalCommonFees: CommonFee[] = [],
     roomCommonFeeOverrides: Record<string, { amount?: number; is_active?: boolean }> = {},
-    billMonth?: string // Format: 'YYYY-MM'
+    billMonth?: string, // Format: 'YYYY-MM'
+    /** The room's electricity mode and flat values (getEffectiveRates().electricityConfig). Absent = per unit. */
+    roomElecConfig?: WaterConfig
 ): BillCalculation {
     const elecRate = roomElecRate ?? config.electricity_rate;
     const waterCfg = roomWaterConfig ?? config.water_config;
 
-    const elec = calculateElectricity(prevElec, currElec, elecRate);
+    const elecFlat = roomElecConfig?.type === 'flat_rate_tier' ? calculateElectricityFlat(prevElec, currElec, roomElecConfig) : null;
+    const elec = elecFlat ?? calculateElectricity(prevElec, currElec, elecRate);
     const water = calculateWater(prevWater, currWater, waterCfg, tenantCount);
 
     let common_fee = 0;
@@ -196,6 +226,9 @@ export function calculateFullBill(
     return {
         elec_units: elec.units,
         elec_bill: elec.bill,
+        elec_flat_amount: elecFlat ? elecFlat.flatAmount : null,
+        elec_excess_units: elecFlat ? elecFlat.excessUnits : null,
+        elec_excess_amount: elecFlat ? elecFlat.excessAmount : null,
         water_units: water.units,
         water_bill: water.bill,
         water_flat_amount: water.flatAmount,
@@ -205,6 +238,20 @@ export function calculateFullBill(
         applied_common_fees,
         total_bill: elec.bill + water.bill + roomRent + common_fee
     };
+}
+
+/**
+ * The flat-electricity fields to store on a bill: set when billed flat, cleared (null) when it was flat before and is
+ * not any more, and left out otherwise — so bills of rooms that never use flat electricity keep their old shape
+ * (Firestore rules list the fields meter recording may write).
+ */
+export function elecFlatFields(calc: Pick<BillCalculation, 'elec_flat_amount' | 'elec_excess_units' | 'elec_excess_amount'>,
+    existing?: Pick<MonthlyBill, 'elec_flat_amount'> | null): Partial<Pick<MonthlyBill, 'elec_flat_amount' | 'elec_excess_units' | 'elec_excess_amount'>> {
+    if (calc.elec_flat_amount != null) {
+        return { elec_flat_amount: calc.elec_flat_amount, elec_excess_units: calc.elec_excess_units ?? 0, elec_excess_amount: calc.elec_excess_amount ?? 0 };
+    }
+    if (existing?.elec_flat_amount != null) return { elec_flat_amount: null, elec_excess_units: null, elec_excess_amount: null };
+    return {};
 }
 
 /**

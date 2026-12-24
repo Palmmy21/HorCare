@@ -38,7 +38,7 @@ export function invoiceLines(bill: MonthlyBill): InvoiceLine[] {
     const units = Number(bill.elec_units) || 0;
     lines.push({
       kind: 'elec', from: bill.prev_elec ?? 0, to: bill.curr_elec ?? 0,
-      label: 'ค่าไฟฟ้า',
+      label: bill.elec_flat_amount != null ? 'ค่าไฟฟ้า (เหมาจ่าย)' : 'ค่าไฟฟ้า',
       detail: `มิเตอร์ ${bill.prev_elec ?? 0} → ${bill.curr_elec ?? 0}`,
       qty: units, unit: 'หน่วย',
       rate: units ? round2((Number(bill.elec_bill) || 0) / units) : undefined,

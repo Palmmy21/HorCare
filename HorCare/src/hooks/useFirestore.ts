@@ -9,7 +9,7 @@ import { toast } from 'react-hot-toast';
 import { findDuplicates, MAX_BULK_ROOMS } from '../utils/bulkRooms';
 import { defaultRentType } from '../utils/workspaceTerminology';
 import type { DormConfig, Room, MonthlyBill, UserProfile, Fine, CommonFee, BillAdjustment } from '../types';
-import { getCurrentMonth, calculateFullBill, getEffectiveRates, getNextMonth, getPreviousMonth, rentForRecalc, rentOnlyAmounts, roomFees } from '../utils/calculations';
+import { getCurrentMonth, calculateFullBill, elecFlatFields, getEffectiveRates, getNextMonth, getPreviousMonth, rentForRecalc, rentOnlyAmounts, roomFees } from '../utils/calculations';
 import { adjustmentsTotal } from '../shared/billAdjustments';
 import { cleanInvoiceHeader, type InvoiceHeader } from '../shared/invoiceTemplate';
 
@@ -184,6 +184,64 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         return () => unsubBills();
     }, [userPath, windowStart, windowEnd]);
 
+    // Reprice this month's (and the selected month's) unlocked bills with new rates — readings kept, locked months untouched.
+    const repriceOpenBills = useCallback(async (newConfig: DormConfig, roomList: Room[]) => {
+        if (!userPath) return;
+        const monthsToRecalc = [...new Set([getCurrentMonth(), anchorMonth].filter(Boolean))] as string[];
+
+        for (const month of monthsToRecalc) {
+            const billsInMonth = bills.filter(b => b.month === month && !b.is_locked);
+            for (const existingBill of billsInMonth) {
+                const room = roomList.find(r => r.id === existingBill.room_id);
+                if (!room) continue;
+
+                const effectiveRent = rentForRecalc(['semester', 'yearly', 'daily'].includes(room.rent_type) ? 0 : (room.rent_amount ?? newConfig.room_rent), existingBill);
+                if (existingBill.rent_only) {
+                    const amounts = rentOnlyAmounts(effectiveRent, roomFees(commonFees, room), room, month);
+                    await updateDoc(doc(db, userPath, 'bills', existingBill.id), {
+                        ...amounts, total_bill: amounts.total_bill + adjustmentsTotal(existingBill), updated_at: new Date().toISOString(),
+                    });
+                    continue;
+                }
+                const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, newConfig);
+
+                const calculation = calculateFullBill(
+                    existingBill.prev_elec,
+                    existingBill.curr_elec,
+                    existingBill.prev_water,
+                    existingBill.curr_water,
+                    newConfig,
+                    effectiveRent,
+                    room.tenant_count,
+                    electricityRate,
+                    waterConfig,
+                    roomFees(commonFees, room),
+                    room.common_fee_overrides,
+                    month,
+                    electricityConfig
+                );
+
+                const updatedBill: Partial<MonthlyBill> = {
+                    elec_units: calculation.elec_units,
+                    elec_bill: calculation.elec_bill,
+                    ...elecFlatFields(calculation, existingBill),
+                    water_units: calculation.water_units,
+                    water_bill: calculation.water_bill,
+                    water_flat_amount: calculation.water_flat_amount,
+                    water_excess_units: calculation.water_excess_units,
+                    water_excess_amount: calculation.water_excess_amount,
+                    room_rent: effectiveRent,
+                    common_fee: calculation.common_fee,
+                    applied_common_fees: calculation.applied_common_fees,
+                    total_bill: calculation.total_bill + adjustmentsTotal(existingBill),
+                    updated_at: new Date().toISOString()
+                };
+
+                await updateDoc(doc(db, userPath, 'bills', existingBill.id), updatedBill);
+            }
+        }
+    }, [userPath, bills, commonFees, anchorMonth]);
+
     // Save config
     const saveConfig = useCallback(async (newConfig: DormConfig) => {
         if (!userPath || !userId || !buildingId) return;
@@ -212,57 +270,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
 
         // Recalculate all unlocked bills for the current UI month and calendar month
         // to reflect the new global settings
-        const monthsToRecalc = [...new Set([getCurrentMonth(), anchorMonth].filter(Boolean))] as string[];
-
-        for (const month of monthsToRecalc) {
-            const billsInMonth = bills.filter(b => b.month === month && !b.is_locked);
-            for (const existingBill of billsInMonth) {
-                const room = rooms.find(r => r.id === existingBill.room_id);
-                if (!room) continue;
-
-                const effectiveRent = rentForRecalc(['semester', 'yearly', 'daily'].includes(room.rent_type) ? 0 : (room.rent_amount ?? newConfig.room_rent), existingBill);
-                if (existingBill.rent_only) {
-                    const amounts = rentOnlyAmounts(effectiveRent, roomFees(commonFees, room), room, month);
-                    await updateDoc(doc(db, userPath, 'bills', existingBill.id), {
-                        ...amounts, total_bill: amounts.total_bill + adjustmentsTotal(existingBill), updated_at: new Date().toISOString(),
-                    });
-                    continue;
-                }
-                const { electricityRate, waterConfig } = getEffectiveRates(room, newConfig);
-
-                const calculation = calculateFullBill(
-                    existingBill.prev_elec,
-                    existingBill.curr_elec,
-                    existingBill.prev_water,
-                    existingBill.curr_water,
-                    newConfig,
-                    effectiveRent,
-                    room.tenant_count,
-                    electricityRate,
-                    waterConfig,
-                    roomFees(commonFees, room),
-                    room.common_fee_overrides,
-                    month
-                );
-
-                const updatedBill: Partial<MonthlyBill> = {
-                    elec_units: calculation.elec_units,
-                    elec_bill: calculation.elec_bill,
-                    water_units: calculation.water_units,
-                    water_bill: calculation.water_bill,
-                    water_flat_amount: calculation.water_flat_amount,
-                    water_excess_units: calculation.water_excess_units,
-                    water_excess_amount: calculation.water_excess_amount,
-                    room_rent: effectiveRent,
-                    common_fee: calculation.common_fee,
-                    applied_common_fees: calculation.applied_common_fees,
-                    total_bill: calculation.total_bill + adjustmentsTotal(existingBill),
-                    updated_at: new Date().toISOString()
-                };
-
-                await updateDoc(doc(db, userPath, 'bills', existingBill.id), updatedBill);
-            }
-        }
+        await repriceOpenBills(newConfig, rooms);
 
         // Sync dorm_code lookup table so LINE webhook can find this building
         if (newConfig.dorm_code) {
@@ -279,7 +287,33 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
                 throw e; // re-throw ให้ UI แสดง error ได้
             }
         }
-    }, [userPath, userId, buildingId, bills, rooms, commonFees, anchorMonth, config]);
+    }, [userPath, userId, buildingId, rooms, config, repriceOpenBills]);
+
+    /**
+     * Rates and per-room billing modes set on the meter page: saved by /api/rates (which checks who may, housekeepers
+     * included, and writes the audit log), then this month's open bills are repriced here as saveConfig does.
+     */
+    const saveRates = useCallback(async (
+        rates: Pick<Partial<DormConfig>, 'electricity_rate' | 'electricity_config' | 'water_config' | 'commercial_water_config'>,
+        roomModes: { room_id: string; elec_mode: Room['elec_mode']; water_mode: Room['water_mode'] }[] = [],
+    ) => {
+        if (!userId || !buildingId) return;
+        await apiPost('rates', { action: 'save', owner_uid: userId, building_id: buildingId, rates, room_modes: roomModes });
+        const newConfig: DormConfig = { ...config, ...rates };
+        const modeOf = new Map(roomModes.map(m => [m.room_id, m]));
+        const newRooms = rooms.map(r => {
+            const m = modeOf.get(r.id);
+            return m ? { ...r, elec_mode: m.elec_mode ?? null, water_mode: m.water_mode ?? null } : r;
+        });
+        // the rates are saved at this point; a bill that cannot be repriced is reported, not a failed save
+        try {
+            await repriceOpenBills(newConfig, newRooms);
+            return { repriced: true };
+        } catch (err) {
+            console.error('Repricing open bills after a rate change failed:', err);
+            return { repriced: false };
+        }
+    }, [userId, buildingId, config, rooms, repriceOpenBills]);
 
     // Room operations — created through /api/inventory, which checks the plan's room limit (api/_inventory.ts)
     const createRooms = useCallback(async (docs: Partial<Room>[]): Promise<string[]> => {
@@ -385,7 +419,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         const newRoom = { ...currentRoom, ...updates };
 
         const effectiveRent = ['semester', 'yearly', 'daily'].includes(newRoom.rent_type) ? 0 : (newRoom.rent_amount ?? config.room_rent);
-        const { electricityRate, waterConfig } = getEffectiveRates(newRoom, config);
+        const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(newRoom, config);
 
         const monthsToRecalc = [...new Set([getCurrentMonth(), anchorMonth].filter(Boolean))] as string[];
 
@@ -414,12 +448,14 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
                 waterConfig,
                 roomFees(commonFees, newRoom),
                 newRoom.common_fee_overrides,
-                month
+                month,
+                electricityConfig
             );
 
             const updatedBill: Partial<MonthlyBill> = {
                 elec_units: calculation.elec_units,
                 elec_bill: calculation.elec_bill,
+                ...elecFlatFields(calculation, existingBill),
                 water_units: calculation.water_units,
                 water_bill: calculation.water_bill,
                 water_flat_amount: calculation.water_flat_amount,
@@ -740,6 +776,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         commonFees,
         loading,
         saveConfig,
+        saveRates,
         addRoom,
         addRoomsBulk,
         updateRoom,

@@ -6,7 +6,7 @@ const DELETE_FIELD = Symbol('delete-field');
 
 type Data = Record<string, unknown>;
 const store = new Map<string, Data>();
-const authUsers = new Map<string, { uid: string; email: string; displayName?: string; password?: string; emailVerified?: boolean; disabled?: boolean }>();
+const authUsers = new Map<string, { uid: string; email: string; displayName?: string; password?: string; emailVerified?: boolean; disabled?: boolean; claims?: Record<string, unknown> }>();
 export const revoked: string[] = [];
 let failWritePrefix: string | null = null;
 
@@ -164,7 +164,7 @@ export const admin = {
             const uid = token.startsWith('tok:') ? token.slice(4) : '';
             const u = authUsers.get(uid);
             if (!u) throw new Error('invalid token');
-            return { uid: u.uid, email: u.email, name: u.displayName };
+            return { ...(u.claims ?? {}), uid: u.uid, email: u.email, name: u.displayName };
         },
         getUser: async (uid: string) => {
             const u = authUsers.get(uid);
@@ -214,8 +214,8 @@ export function seedPortalLink(ownerUid: string, buildingId: string, roomId: str
     return [ownerUid, buildingId, roomId, secret].join('~');
 }
 export function listPaths(prefix: string) { return [...store.keys()].filter(p => p.startsWith(prefix)); }
-export function addAuthUser(uid: string, email: string, displayName?: string) {
-    authUsers.set(uid, { uid, email, displayName });
+export function addAuthUser(uid: string, email: string, displayName?: string, claims?: Record<string, unknown>) {
+    authUsers.set(uid, { uid, email, displayName, ...(claims ? { claims } : {}) });
 }
 
 export function fakeReq(body: unknown, uid?: string, method = 'POST') {

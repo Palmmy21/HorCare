@@ -525,6 +525,7 @@ function App() {
     commonFees,
     loading: dataLoading,
     saveConfig,
+    saveRates,
     addRoom,
     addRoomsBulk,
     updateRoom,
@@ -1705,7 +1706,8 @@ function App() {
             buildingId={activeBuildingId ?? undefined}
             canUseMeterPhoto={isPlusOrAbove(planProfile?.license ?? 'free')}
             ownerUid={maidSession ? undefined : orgUid}
-            onSaveConfig={!maidSession && (staffPermissions === null || staffPermissions.includes('property.update')) ? saveConfig : undefined}
+            // the owner, staff with property.update and housekeepers may set rates here; /api/rates checks and audits it
+            onSaveRates={maidSession || staffPermissions === null || staffPermissions.includes('property.update') ? saveRates : undefined}
             unitName={terms.unitName}
           />
         )}

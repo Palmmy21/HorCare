@@ -418,23 +418,20 @@ export default function Settings(props: SettingsProps) {
             toast.error('ใส่จำนวนค่าปรับให้มากกว่า 0 หรือปิดค่าปรับล่าช้า');
             return;
         }
-        const dormWaterConfig: WaterConfig = formData.dorm_water_type === 'normal'
-            ? { type: 'normal', unit_rate: Number(formData.dorm_water_unit_rate) }
-            : {
-                type: 'flat_rate_tier',
-                flat_price: Number(formData.dorm_water_flat_price),
-                flat_limit_unit: Number(formData.dorm_water_flat_limit),
-                excess_unit_rate: Number(formData.dorm_water_excess_rate)
+        // both modes' values are kept: the type is the default, and a room that picks the other mode
+        // (จดมิเตอร์ → เลือกรายห้อง) bills with its numbers
+        const waterOf = (prefix: 'dorm' | 'comm'): WaterConfig => {
+            const f = formData as Record<string, string | number>;
+            return {
+                type: f[`${prefix}_water_type`] === 'flat_rate_tier' ? 'flat_rate_tier' : 'normal',
+                unit_rate: Number(f[`${prefix}_water_unit_rate`]),
+                flat_price: Number(f[`${prefix}_water_flat_price`]),
+                flat_limit_unit: Number(f[`${prefix}_water_flat_limit`]),
+                excess_unit_rate: Number(f[`${prefix}_water_excess_rate`]),
             };
-
-        const commWaterConfig: WaterConfig = formData.comm_water_type === 'normal'
-            ? { type: 'normal', unit_rate: Number(formData.comm_water_unit_rate) }
-            : {
-                type: 'flat_rate_tier',
-                flat_price: Number(formData.comm_water_flat_price),
-                flat_limit_unit: Number(formData.comm_water_flat_limit),
-                excess_unit_rate: Number(formData.comm_water_excess_rate)
-            };
+        };
+        const dormWaterConfig = waterOf('dorm');
+        const commWaterConfig = waterOf('comm');
 
         // saveConfig replaces the whole document: start from the current config so settings this form does not edit
         // (collection style, LINE claim mode, custom amenities, …) survive. A field set to undefined is removed
@@ -1162,6 +1159,12 @@ export default function Settings(props: SettingsProps) {
                             ? 'ราคาเริ่มต้น (ห้องที่ไม่ได้ตั้งค่าเฉพาะจะใช้ค่านี้)'
                             : 'ราคาที่เรียกเก็บต่อหน่วยไฟฟ้า'
                         }
+                    </p>
+                    <p className="form-hint">
+                        {config.electricity_config?.type === 'flat_rate_tier'
+                            ? `ตอนนี้ค่าไฟตั้งต้นเป็นเหมาจ่าย ${config.electricity_config.flat_price ?? 0} บาท/เดือน — `
+                            : ''}
+                        ตั้งค่าไฟแบบเหมาจ่าย และเลือกคิดตามจริงหรือเหมาจ่ายรายห้อง ได้ที่หน้าจดมิเตอร์ (ปุ่ม "แก้อัตรา")
                     </p>
                 </div>
             </div>

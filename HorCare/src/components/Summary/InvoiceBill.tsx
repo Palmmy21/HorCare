@@ -123,7 +123,7 @@ const InvoiceBill = forwardRef<HTMLDivElement, InvoiceBillProps>(
                                 </div>
                             </td>
                             <td className="invoice-td text-center mono">{bill.elec_units} {t('unit_label', lang)}</td>
-                            <td className="invoice-td text-right mono">{elecRate} {t('baht_label', lang)}</td>
+                            <td className="invoice-td text-right mono">{bill.elec_flat_amount != null ? `เหมา ${bill.elec_flat_amount.toLocaleString()}` : elecRate} {t('baht_label', lang)}</td>
                             <td className="invoice-td text-right mono">{bill.elec_bill.toLocaleString()}</td>
                         </tr>
 

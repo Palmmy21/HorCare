@@ -1,7 +1,7 @@
 // LocalStorage-based data hook (Firebase integration ready)
 import { useState, useEffect, useCallback } from 'react';
 import type { DormConfig, Room, MonthlyBill } from '../types';
-import { getCurrentMonth, calculateFullBill, getEffectiveRates } from '../utils/calculations';
+import { getCurrentMonth, calculateFullBill, elecFlatFields, getEffectiveRates } from '../utils/calculations';
 
 // Default configuration
 const DEFAULT_CONFIG: DormConfig = {
@@ -76,7 +76,7 @@ export function useLocalStorage() {
                     if (!room) return bill;
 
                     const effectiveRent = ['semester', 'yearly', 'daily'].includes(room.rent_type) ? 0 : (room.rent_amount ?? newConfig.room_rent);
-                    const { electricityRate, waterConfig } = getEffectiveRates(room, newConfig);
+                    const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, newConfig);
 
                     const calculation = calculateFullBill(
                         bill.prev_elec,
@@ -90,13 +90,15 @@ export function useLocalStorage() {
                         waterConfig,
                         [],
                         room.common_fee_overrides,
-                        currentMonth
+                        currentMonth,
+                        electricityConfig
                     );
 
                     return {
                         ...bill,
                         elec_units: calculation.elec_units,
                         elec_bill: calculation.elec_bill,
+                        ...elecFlatFields(calculation, bill),
                         water_units: calculation.water_units,
                         water_bill: calculation.water_bill,
                         water_flat_amount: calculation.water_flat_amount,

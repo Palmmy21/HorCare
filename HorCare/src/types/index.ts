@@ -120,7 +120,17 @@ export interface DormConfig {
   collection_style?: CollectionStyle;
   building_type: 'dormitory' | 'commercial' | 'resort' | 'hotel' | 'apartment' | 'condo' | 'house' | 'office' | 'market' | 'other';
   electricity_rate: number;
-  water_config: WaterConfig; // Default for dormitory rooms
+  /**
+   * How electricity is billed by default: 'normal' = electricity_rate per unit (คิดตามจริง, the default when absent),
+   * 'flat_rate_tier' = flat_price for flat_limit_unit units + excess_unit_rate per unit above (เหมาจ่าย; not scaled by
+   * tenants). A room may pick the other mode (Room.elec_mode). unit_rate is unused here: the per-unit rate is electricity_rate.
+   */
+  electricity_config?: WaterConfig;
+  /**
+   * Default for dormitory rooms. type is the default mode; the other mode's values are kept too, so a room that picks it
+   * (Room.water_mode) has its numbers.
+   */
+  water_config: WaterConfig;
   commercial_water_config?: WaterConfig; // Default for commercial / resort / hotel rooms
   room_rent: number;
   bill_customization?: BillCustomization; // ตั้งค่าใบแจ้งหนี้
@@ -180,6 +190,10 @@ export interface Room {
   // Per-room rate overrides (used in commercial mode)
   custom_electricity_rate?: number | null;
   custom_water_config?: WaterConfig | null;
+  /** This room's electricity mode, overriding the property's default (DormConfig.electricity_config.type). null = follow it. */
+  elec_mode?: WaterConfig['type'] | null;
+  /** This room's water mode, overriding the default water setting's type. null = follow it. */
+  water_mode?: WaterConfig['type'] | null;
   // Common fee overrides (maps fee.id to room-specific settings)
   common_fee_overrides?: Record<string, { amount?: number; is_active?: boolean }>;
   // Room occupancy is derived from contracts (src/shared/roomOccupancy.ts).
@@ -242,6 +256,10 @@ export interface MonthlyBill {
   curr_elec: number;
   elec_units: number;
   elec_bill: number;
+  /** Set (possibly 0) only when electricity was billed flat (เหมาจ่าย): the flat part of elec_bill. */
+  elec_flat_amount?: number | null;
+  elec_excess_units?: number | null;
+  elec_excess_amount?: number | null;
   prev_water: number;
   curr_water: number;
   water_units: number;
@@ -344,6 +362,10 @@ export interface SlipChecks {
 export interface BillCalculation {
   elec_units: number;
   elec_bill: number;
+  /** Only when electricity is billed flat (เหมาจ่าย) */
+  elec_flat_amount?: number | null;
+  elec_excess_units?: number | null;
+  elec_excess_amount?: number | null;
   water_units: number;
   water_bill: number;
   water_flat_amount: number;

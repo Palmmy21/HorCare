@@ -8,7 +8,7 @@ import {
 } from 'lucide-react';
 import MeterPhotoReader, { type MeterReadResult } from './MeterPhotoReader';
 import MeterBatchModal, { type BatchSaveResult } from './MeterBatchModal';
-import MeterRatesCard from './MeterRatesCard';
+import MeterRatesCard, { type SaveRates } from './MeterRatesCard';
 import { logActivity } from '../../utils/auditLog';
 import type { RoomMeterContext, RoomReadings } from '../../utils/meterBatch';
 import type { Room, DormConfig, MonthlyBill, CommonFee, RentProrate } from '../../types';
@@ -22,7 +22,8 @@ import {
     getPreviousMonth,
     getNextMonth,
     getEffectiveRates,
-    roomFees
+    roomFees,
+    elecFlatFields
 } from '../../utils/calculations';
 
 interface MeterRecordingProps {
@@ -39,8 +40,8 @@ interface MeterRecordingProps {
     canUseMeterPhoto?: boolean;
     /** Signed-in owner uid. Needed for AI batch reading (server checks permission); omit for maid sessions. */
     ownerUid?: string;
-    /** Same saveConfig as the settings page — lets the owner edit per-unit rates here. Omit to show rates read-only. */
-    onSaveConfig?: (config: DormConfig) => Promise<void> | void;
+    /** Saves rates and per-room billing modes through /api/rates (owner, staff with property.update, housekeepers). Omit to show rates read-only. */
+    onSaveRates?: SaveRates;
     unitName?: string;
 }
 
@@ -114,7 +115,7 @@ export default function MeterRecording({
     buildingId,
     canUseMeterPhoto = false,
     ownerUid,
-    onSaveConfig,
+    onSaveRates,
     unitName,
 }: MeterRecordingProps) {
     const [showBatch, setShowBatch] = useState(false);
@@ -259,7 +260,7 @@ export default function MeterRecording({
         const currWater = parseInt(state.currWater) || 0;
 
         const { rent: effectiveRent, prorate } = rentFor(room);
-        const { electricityRate, waterConfig } = getEffectiveRates(room, config);
+        const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
 
         const calculation = calculateFullBill(
             prevElec,
@@ -273,7 +274,8 @@ export default function MeterRecording({
             waterConfig,
             roomFees(commonFees, room),
             room.common_fee_overrides,
-            currentMonth
+            currentMonth,
+            electricityConfig
         );
 
         const bill: MonthlyBill = {
@@ -285,6 +287,7 @@ export default function MeterRecording({
             curr_elec: currElec,
             elec_units: calculation.elec_units,
             elec_bill: calculation.elec_bill,
+            ...elecFlatFields(calculation, getBillForRoom(roomId, currentMonth)),
             prev_water: prevWater,
             curr_water: currWater,
             water_units: calculation.water_units,
@@ -353,8 +356,8 @@ export default function MeterRecording({
             const currElec = parseInt(state.currElec) || 0;
             const currWater = parseInt(state.currWater) || 0;
             const { rent: effectiveRent, prorate } = rentFor(room);
-            const { electricityRate, waterConfig } = getEffectiveRates(room, config);
-            const calculation = calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRent, room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth);
+            const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
+            const calculation = calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRent, room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
             const bill: MonthlyBill = {
                 id: `bill_${room.id}_${currentMonth}`,
                 room_id: room.id,
@@ -362,6 +365,7 @@ export default function MeterRecording({
                 month: currentMonth,
                 prev_elec: prevElec, curr_elec: currElec,
                 elec_units: calculation.elec_units, elec_bill: calculation.elec_bill,
+            ...elecFlatFields(calculation, getBillForRoom(room.id, currentMonth)),
                 prev_water: prevWater, curr_water: currWater,
                 water_units: calculation.water_units, water_bill: calculation.water_bill,
                 water_flat_amount: calculation.water_flat_amount,
@@ -433,13 +437,14 @@ export default function MeterRecording({
             }
 
             const { rent: effectiveRent, prorate } = rentFor(room);
-            const { electricityRate, waterConfig } = getEffectiveRates(room, config);
+            const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
             const calc = calculateFullBill(prevElec, parseInt(currElec), prevWater, parseInt(currWater), config, effectiveRent,
-                room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth);
+                room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
             const now = new Date().toISOString();
             const bill: MonthlyBill = {
                 id: `bill_${room.id}_${currentMonth}`, room_id: room.id, room_number: room.room_number, month: currentMonth,
                 prev_elec: prevElec, curr_elec: parseInt(currElec), elec_units: calc.elec_units, elec_bill: calc.elec_bill,
+                ...elecFlatFields(calc, getBillForRoom(room.id, currentMonth)),
                 prev_water: prevWater, curr_water: parseInt(currWater), water_units: calc.water_units, water_bill: calc.water_bill,
                 water_flat_amount: calc.water_flat_amount, water_excess_units: calc.water_excess_units,
                 water_excess_amount: calc.water_excess_amount, common_fee: calc.common_fee,
@@ -603,11 +608,11 @@ export default function MeterRecording({
         const waterValidation = state.currWater ? validateReading(prevWater, currWater) : { valid: true };
 
         const { rent: effectiveRentPreview, prorate: prorateInfo } = rentFor(room);
-        const { electricityRate: roomElecRate, waterConfig: roomWaterCfg } = getEffectiveRates(room, config);
+        const { electricityRate: roomElecRate, waterConfig: roomWaterCfg, electricityConfig: roomElecCfg } = getEffectiveRates(room, config);
 
         // Calculate preview
         const calculation = state.currElec && state.currWater
-            ? calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRentPreview, room.tenant_count, roomElecRate, roomWaterCfg, roomFees(commonFees, room), room.common_fee_overrides, currentMonth)
+            ? calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRentPreview, room.tenant_count, roomElecRate, roomWaterCfg, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, roomElecCfg)
             : null;
 
         // prevElec/prevWater อาจเป็น '' (แทน 0) ถือว่า valid — ตรวจแค่ currElec/currWater ต้องกรอก
@@ -758,7 +763,9 @@ export default function MeterRecording({
                             <div className="bill-row">
                                 <span className="bill-label">
                                     <Zap size={14} color="#F59E2E" />
-                                    ค่าไฟ ({calculation.elec_units} หน่วย × {roomElecRate}฿)
+                                    {calculation.elec_flat_amount != null
+                                        ? `ค่าไฟ ${(calculation.elec_excess_units ?? 0) > 0 ? `(เหมา + เกิน ${calculation.elec_excess_units} หน่วย)` : '(เหมา)'}`
+                                        : `ค่าไฟ (${calculation.elec_units} หน่วย × ${roomElecRate}฿)`}
                                 </span>
                                 <span className="bill-value">{formatCurrency(calculation.elec_bill)}</span>
                             </div>
@@ -1079,7 +1086,7 @@ export default function MeterRecording({
             )}
 
             {/* Per-unit rates — same setting as the settings page, editable here */}
-            <MeterRatesCard config={config} rooms={rooms} onSaveConfig={onSaveConfig} unitName={unitName} />
+            <MeterRatesCard config={config} rooms={rooms} onSaveRates={onSaveRates} unitName={unitName} />
 
             {/* Month Selector */}
             <div className="month-selector">
