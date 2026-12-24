@@ -300,7 +300,7 @@ export default function RoomEditModal({ room, rooms, config, commonFees, onSave,
                                     </label>
                                 </div>
                             ) : (
-                                <p className="re-hint">{terms.unitName}หอพักใช้อัตราน้ำ/ไฟตามที่ตั้งไว้ในการตั้งค่า — เลือก "พาณิชย์" เพื่อตั้งอัตราเฉพาะ</p>
+                                <p className="re-hint">{terms.unitName}หอพักใช้อัตราน้ำ/ไฟเดียวกันทั้งหอ แก้ได้ที่หน้าจดมิเตอร์ (ปุ่ม "แก้อัตรา") หรือหน้าตั้งค่า — เลือก "พาณิชย์" เพื่อตั้งอัตราเฉพาะ</p>
                             )}
                         </section>
                     )}

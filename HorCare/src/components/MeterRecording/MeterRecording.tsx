@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import MeterPhotoReader, { type MeterReadResult } from './MeterPhotoReader';
 import MeterBatchModal, { type BatchSaveResult } from './MeterBatchModal';
+import MeterRatesCard from './MeterRatesCard';
 import { logActivity } from '../../utils/auditLog';
 import type { RoomMeterContext, RoomReadings } from '../../utils/meterBatch';
 import type { Room, DormConfig, MonthlyBill, CommonFee, RentProrate } from '../../types';
@@ -38,6 +39,9 @@ interface MeterRecordingProps {
     canUseMeterPhoto?: boolean;
     /** Signed-in owner uid. Needed for AI batch reading (server checks permission); omit for maid sessions. */
     ownerUid?: string;
+    /** Same saveConfig as the settings page — lets the owner edit per-unit rates here. Omit to show rates read-only. */
+    onSaveConfig?: (config: DormConfig) => Promise<void> | void;
+    unitName?: string;
 }
 
 interface RoomRecordingState {
@@ -110,6 +114,8 @@ export default function MeterRecording({
     buildingId,
     canUseMeterPhoto = false,
     ownerUid,
+    onSaveConfig,
+    unitName,
 }: MeterRecordingProps) {
     const [showBatch, setShowBatch] = useState(false);
     // Electricity and water are recorded on separate tabs — one meter type per walk-through
@@ -1071,6 +1077,9 @@ export default function MeterRecording({
                     </button>
                 </div>
             )}
+
+            {/* Per-unit rates — same setting as the settings page, editable here */}
+            <MeterRatesCard config={config} rooms={rooms} onSaveConfig={onSaveConfig} unitName={unitName} />
 
             {/* Month Selector */}
             <div className="month-selector">

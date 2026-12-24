@@ -1699,6 +1699,8 @@ function App() {
             buildingId={activeBuildingId ?? undefined}
             canUseMeterPhoto={isPlusOrAbove(planProfile?.license ?? 'free')}
             ownerUid={maidSession ? undefined : orgUid}
+            onSaveConfig={!maidSession && (staffPermissions === null || staffPermissions.includes('property.update')) ? saveConfig : undefined}
+            unitName={terms.unitName}
           />
         )}
 
