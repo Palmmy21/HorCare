@@ -13,7 +13,7 @@ import { ApiError } from '../../utils/api';
 import type { CleaningRequest, CleaningServiceType, Housekeeper, Room } from '../../types';
 
 const MAID_SAVE_ERRORS: Record<string, string> = {
-  phone_in_use: 'เบอร์นี้ถูกใช้เป็นบัญชีแม่บ้านอยู่แล้ว (อาจเป็นของหออื่น)',
+  phone_in_use: 'เบอร์นี้เป็นบัญชีแม่บ้านคนอื่นในสาขานี้ หรือเป็นของเจ้าของหอรายอื่นอยู่แล้ว (แม่บ้านคนเดียวกันใช้เบอร์เดิมได้ในทุกสาขาของคุณ)',
   weak_passcode: 'รหัสผ่านต้องเป็นตัวเลข 6–8 หลัก',
   passcode_required: 'กรุณาตั้งรหัสผ่าน',
   invalid_input: 'กรุณาตรวจสอบชื่อและเบอร์โทร (เบอร์ 9–10 หลัก ขึ้นต้นด้วย 0)',

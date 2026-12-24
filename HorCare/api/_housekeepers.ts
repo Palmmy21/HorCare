@@ -9,7 +9,9 @@
  * hk_ver — so changing the passcode, switching the account off or deleting it cuts every open session at once.
  *
  * Public:
- *   login    { phone, passcode }            → { token, session }   (rate-limited per phone and per visitor)
+ *   login    { phone, passcode, place? }    → { token, session }   (rate-limited per phone and per visitor)
+ *            A phone that works at several branches of one owner, with the same passcode at more than one, first gets
+ *            { places: [{ key, name }] } and signs in again with the chosen `place`.
  * Staff (property.update on the building):
  *   upsert   { building_id, maid_id?, name, phone, passcode?, notes?, is_active }
  *   delete   { building_id, maid_id }
@@ -53,6 +55,29 @@ export function housekeeperUid(ownerUid: string, buildingId: string, maidId: str
 const digits = (v: unknown) => (typeof v === 'string' ? v.replace(/\D/g, '') : '');
 const maidPath = (owner: string, bld: string, id: string) => `users/${owner}/buildings/${bld}/housekeepers/${id}`;
 
+interface MaidDoc { name?: string; is_active?: boolean; session_version?: number }
+
+/**
+ * Sign-in records of a phone. `housekeepers_auth/{phone}` is the first branch and names the owner the phone belongs
+ * to; each branch of that owner where the phone works also has `housekeepers_auth/{phone}/places/{owner~building}`
+ * (records made before multi-branch sign-in have only the first).
+ */
+const placeKey = (a: Pick<AuthDoc, 'owner_uid' | 'building_id'>) => `${a.owner_uid}~${a.building_id}`;
+const placeRef = (phone: string, owner: string, bld: string) => db.doc(`housekeepers_auth/${phone}/places/${owner}~${bld}`);
+
+async function signInPlaces(phone: string): Promise<AuthDoc[]> {
+    const top = await db.doc(`housekeepers_auth/${phone}`).get();
+    const topDoc = top.exists ? (top.data() as AuthDoc) : null;
+    const rest = (await db.collection(`housekeepers_auth/${phone}/places`).get()).docs.map(d => d.data() as AuthDoc);
+    const out = topDoc?.owner_uid ? [topDoc] : [];
+    for (const p of rest) {
+        // only the owner the phone belongs to; the first branch is already in
+        if (topDoc && p.owner_uid !== topDoc.owner_uid) continue;
+        if (!out.some(o => placeKey(o) === placeKey(p))) out.push(p);
+    }
+    return out;
+}
+
 interface AuthDoc {
     owner_uid: string;
     building_id: string;
@@ -76,6 +101,7 @@ interface Body {
     name?: unknown;
     notes?: unknown;
     is_active?: unknown;
+    place?: unknown;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -99,17 +125,30 @@ async function login(req: VercelRequest, res: VercelResponse, body: Body) {
         return;
     }
 
-    const authSnap = await db.doc(`housekeepers_auth/${phone}`).get();
-    const auth = authSnap.exists ? (authSnap.data() as AuthDoc) : null;
+    const places = await signInPlaces(phone);
     // same answer for "no such phone" and "wrong passcode", so the endpoint does not reveal who is registered
-    if (!auth) { res.status(401).json({ error: 'invalid_credentials' }); return; }
-    if (!auth.passcode_hash) { res.status(401).json({ error: 'passcode_reset_required' }); return; }
-    if (!(await checkPasscode(passcode, auth.passcode_hash))) { res.status(401).json({ error: 'invalid_credentials' }); return; }
+    if (places.length === 0) { res.status(401).json({ error: 'invalid_credentials' }); return; }
+    if (!places.some(p => p.passcode_hash)) { res.status(401).json({ error: 'passcode_reset_required' }); return; }
 
-    const maidSnap = await db.doc(maidPath(auth.owner_uid, auth.building_id, auth.maid_id)).get();
-    const maid = maidSnap.exists ? (maidSnap.data() as { name?: string; is_active?: boolean; session_version?: number }) : null;
-    if (!maid || maid.is_active === false) { res.status(403).json({ error: 'account_disabled' }); return; }
+    // a phone may work at several branches of one owner, each with its own passcode: every branch whose passcode matches
+    const matched: { auth: AuthDoc; maid: MaidDoc }[] = [];
+    let disabled = false;
+    for (const auth of places) {
+        if (!auth.passcode_hash || !(await checkPasscode(passcode, auth.passcode_hash))) continue;
+        const maidSnap = await db.doc(maidPath(auth.owner_uid, auth.building_id, auth.maid_id)).get();
+        const maid = maidSnap.exists ? (maidSnap.data() as MaidDoc) : null;
+        if (!maid || maid.is_active === false) { disabled = true; continue; }
+        matched.push({ auth, maid });
+    }
+    if (matched.length === 0) { res.status(disabled ? 403 : 401).json({ error: disabled ? 'account_disabled' : 'invalid_credentials' }); return; }
 
+    const chosen = matched.length === 1 ? matched[0] : matched.find(m => placeKey(m.auth) === body.place);
+    if (!chosen) {
+        // works at several branches: the login page asks which one (the passcode was right, so the names may be shown)
+        res.status(200).json({ places: matched.map(m => ({ key: placeKey(m.auth), name: m.auth.building_name || 'หอพัก' })) });
+        return;
+    }
+    const { auth, maid } = chosen;
     const uid = housekeeperUid(auth.owner_uid, auth.building_id, auth.maid_id);
     const token = await admin.auth().createCustomToken(uid, {
         hk_owner: auth.owner_uid, hk_building: auth.building_id, hk_maid: auth.maid_id, hk_ver: maid.session_version ?? 0,
@@ -136,13 +175,29 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         action, resourceType: 'housekeeper', resourceId: id, resourceLabel: label, note, req,
     });
     const signOut = (maidId: string) => admin.auth().revokeRefreshTokens(housekeeperUid(owner, buildingId, maidId)).catch(() => undefined);
-    // the phone's sign-in record, when it belongs to this very housekeeper (never touch another building's)
+    // the phone's sign-in records for this very housekeeper at this building (never another building's)
     const ownAuth = async (phone: string, maidId: string) => {
-        if (!phone) return null;
-        const ref = db.doc(`housekeepers_auth/${phone}`);
-        const snap = await ref.get();
-        const d = snap.exists ? (snap.data() as AuthDoc) : null;
-        return d && d.owner_uid === owner && d.building_id === buildingId && d.maid_id === maidId ? ref : null;
+        if (!phone) return [];
+        const refs = [];
+        const top = db.doc(`housekeepers_auth/${phone}`);
+        const t = (await top.get()).data() as AuthDoc | undefined;
+        if (t && t.owner_uid === owner && t.building_id === buildingId && t.maid_id === maidId) refs.push(top);
+        const pr = placeRef(phone, owner, buildingId);
+        const p = (await pr.get()).data() as AuthDoc | undefined;
+        if (p && p.maid_id === maidId) refs.push(pr);
+        return refs;
+    };
+    // remove this branch's sign-in; when it was the first branch, another branch of the same owner takes its place
+    const dropAuth = async (phone: string, maidId: string) => {
+        const refs = await ownAuth(phone, maidId);
+        const topPath = `housekeepers_auth/${phone}`;
+        const wasTop = refs.some(r => r.path === topPath);
+        for (const r of refs) await r.delete();
+        if (wasTop) {
+            const next = (await db.collection(`housekeepers_auth/${phone}/places`).get()).docs
+                .map(d => d.data() as AuthDoc).find(d => d.owner_uid === owner);
+            if (next) await db.doc(topPath).set(next);
+        }
     };
 
     if (body.action === 'migrate') {
@@ -152,8 +207,7 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
             const m = d.data() as { passcode?: string; phone?: string };
             if (m.passcode === undefined) continue;
             await d.ref.update({ passcode: admin.firestore.FieldValue.delete(), session_version: ((d.data() as { session_version?: number }).session_version ?? 0) + 1, needs_passcode: true });
-            const authRef = await ownAuth(digits(m.phone), d.id);
-            if (authRef) await authRef.update({ passcode: admin.firestore.FieldValue.delete() });
+            for (const authRef of await ownAuth(digits(m.phone), d.id)) await authRef.update({ passcode: admin.firestore.FieldValue.delete() });
             stripped++;
         }
         res.status(200).json({ ok: true, stripped });
@@ -168,8 +222,7 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         const snap = await ref.get();
         if (!snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
         const m = snap.data() as { name?: string; phone?: string };
-        const authRef = await ownAuth(digits(m.phone), maidId);
-        if (authRef) await authRef.delete();
+        await dropAuth(digits(m.phone), maidId);
         await ref.delete();
         await signOut(maidId);
         await audit('DELETE', maidId, m.name ?? maidId);
@@ -198,16 +251,20 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         return;
     }
 
-    // the phone is the sign-in name: it may not belong to anyone else, in this building or any other
+    // the phone is the sign-in name: it may not belong to another owner, nor to another housekeeper of this building.
+    // The same person may work at several branches of this owner (each branch its own record and passcode).
     const phoneRef = db.doc(`housekeepers_auth/${phone}`);
     const phoneSnap = await phoneRef.get();
-    if (phoneSnap.exists) {
-        const holder = phoneSnap.data() as AuthDoc;
-        if (holder.owner_uid !== owner || holder.building_id !== buildingId || holder.maid_id !== id) {
-            res.status(409).json({ error: 'phone_in_use' });
-            return;
-        }
+    const holder = phoneSnap.exists ? (phoneSnap.data() as AuthDoc) : null;
+    const thisPlaceRef = placeRef(phone, owner, buildingId);
+    const thisPlace = (await thisPlaceRef.get()).data() as AuthDoc | undefined;
+    if ((holder && holder.owner_uid !== owner)
+        || (holder && holder.building_id === buildingId && holder.maid_id !== id)
+        || (thisPlace && thisPlace.maid_id !== id)) {
+        res.status(409).json({ error: 'phone_in_use' });
+        return;
     }
+    const isFirstPlace = !holder || (holder.building_id === buildingId && holder.maid_id === id);
 
     // anything that changes who may sign in ends the sessions already open
     const endSessions = !!prev && (!!passcode || (!isActive && prev.is_active !== false) || prevPhone !== phone);
@@ -221,17 +278,20 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         ...(prev?.passcode !== undefined ? { passcode: admin.firestore.FieldValue.delete() } : {}),
     }, { merge: true });
 
-    if (prevPhone && prevPhone !== phone) {
-        const old = await ownAuth(prevPhone, id);
-        if (old) await old.delete();
-    }
+    if (prevPhone && prevPhone !== phone) await dropAuth(prevPhone, id);
     const authDoc: Record<string, unknown> = {
         owner_uid: owner, building_id: buildingId, maid_id: id, name, phone, status: isActive ? 'active' : 'off', updated_at: nowIso,
         ...(buildingName ? { building_name: buildingName } : {}),
     };
     if (passcode) authDoc.passcode_hash = await hashPasscode(passcode);
-    if (phoneSnap.exists) authDoc.passcode = admin.firestore.FieldValue.delete();
-    await phoneRef.set(authDoc, { merge: true });
+    // the branch record always; the first branch also keeps the phone's top record (older sign-ins read only that)
+    const placeDoc = { ...authDoc };
+    if (!passcode && isFirstPlace && holder?.passcode_hash && !thisPlace?.passcode_hash) placeDoc.passcode_hash = holder.passcode_hash;
+    await thisPlaceRef.set(placeDoc, { merge: true });
+    if (isFirstPlace) {
+        if (phoneSnap.exists) authDoc.passcode = admin.firestore.FieldValue.delete();
+        await phoneRef.set(authDoc, { merge: true });
+    }
 
     if (endSessions) await signOut(id);
     await audit(prev ? 'UPDATE' : 'CREATE', id, name, passcode && prev ? 'passcode changed' : undefined);

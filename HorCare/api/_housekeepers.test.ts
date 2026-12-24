@@ -131,3 +131,62 @@ describe('login', () => {
         expect((await login()).statusCode).toBe(429);
     });
 });
+
+describe('one phone at several branches of the same owner', () => {
+    const BLD2 = 'bld-B';
+    const addAt = (building_id: string, over: Record<string, unknown> = {}) =>
+        call({ action: 'upsert', building_id, name: 'แม่บ้าน ก', phone: '081-234-5678', passcode: '246810', ...over }, OWNER);
+    beforeEach(() => { seed(`users/${OWNER}/buildings/${BLD2}`, { id: BLD2 }); });
+
+    it('the same phone can be added at a second branch; with the same passcode the login asks which branch', async () => {
+        expect((await addAt(BLD, { building_name: 'หอ A' })).statusCode).toBe(200);
+        expect((await addAt(BLD2, { building_name: 'หอ B' })).statusCode).toBe(200);
+        const first = await login();
+        expect(first.statusCode).toBe(200);
+        expect(first.body.token).toBeUndefined();
+        expect(first.body.places.map((p: { name: string }) => p.name).sort()).toEqual(['หอ A', 'หอ B']);
+        const key = first.body.places.find((p: { name: string }) => p.name === 'หอ B').key;
+        const res = await call({ action: 'login', phone: '0812345678', passcode: '246810', place: key });
+        expect(res.statusCode).toBe(200);
+        expect(res.body.session).toMatchObject({ owner_uid: OWNER, building_id: BLD2, building_name: 'หอ B' });
+        expect(JSON.parse(res.body.token).claims).toMatchObject({ hk_owner: OWNER, hk_building: BLD2 });
+    });
+
+    it('with a different passcode at each branch, each passcode opens its own branch directly', async () => {
+        await addAt(BLD);
+        await addAt(BLD2, { passcode: '135791' });
+        expect((await login('246810')).body.session.building_id).toBe(BLD);
+        expect((await login('135791')).body.session.building_id).toBe(BLD2);
+        expect((await login('999999')).statusCode).toBe(401);
+    });
+
+    it('a place key the passcode does not open is not accepted', async () => {
+        await addAt(BLD);
+        await addAt(BLD2, { passcode: '135791' });
+        const res = await call({ action: 'login', phone: '0812345678', passcode: '246810', place: `${OWNER}~${BLD2}` });
+        expect(res.body.session.building_id).toBe(BLD); // the only branch this passcode opens
+    });
+
+    it('a second housekeeper in the same branch still cannot take the phone', async () => {
+        await addAt(BLD);
+        const res = await call({ action: 'upsert', building_id: BLD, name: 'คนอื่น', phone: '0812345678', passcode: '111111' }, OWNER);
+        expect(res.body.error).toBe('phone_in_use');
+    });
+
+    it('deleting the first branch keeps the others signing in', async () => {
+        const a = (await addAt(BLD)).body.id;
+        await addAt(BLD2, { passcode: '135791' });
+        expect((await call({ action: 'delete', building_id: BLD, maid_id: a }, OWNER)).statusCode).toBe(200);
+        expect((await login('246810')).statusCode).toBe(401);
+        expect((await login('135791')).body.session.building_id).toBe(BLD2);
+        expect(read('housekeepers_auth/0812345678')?.building_id).toBe(BLD2);
+    });
+
+    it('a switched-off branch is not offered', async () => {
+        await addAt(BLD);
+        const b = (await addAt(BLD2)).body.id;
+        await addAt(BLD2, { maid_id: b, passcode: '', is_active: false });
+        const res = await login();
+        expect(res.body.session.building_id).toBe(BLD);
+    });
+});

@@ -5,7 +5,7 @@ import {
     AlertTriangle, Smartphone, Cloud, Zap, Sparkles, ChevronLeft
 } from 'lucide-react';
 import { START_TRIAL_KEY, TRIAL_DAYS } from '../../shared/trial';
-import { authenticateHousekeeper } from '../../hooks/useHousekeepers';
+import { authenticateHousekeeper, type HousekeeperPlace } from '../../hooks/useHousekeepers';
 import type { HousekeeperSession, InitialBuildingConfig } from '../../types';
 import RegisterWizard from './RegisterWizard';
 import { LOGO_SRC } from '../../utils/brand';
@@ -43,6 +43,8 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
     const [maidPhone, setMaidPhone] = useState('');
     const [maidPasscode, setMaidPasscode] = useState('');
     const [maidError, setMaidError] = useState<string | null>(null);
+    /** the phone works at several branches with this passcode: pick one */
+    const [maidPlaces, setMaidPlaces] = useState<HousekeeperPlace[] | null>(null);
 
     const [isLoading, setIsLoading] = useState(false);
     const [showPassword, setShowPassword] = useState(false);
@@ -77,6 +79,7 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
         setMode(newMode);
         clearError();
         setMaidError(null);
+        setMaidPlaces(null);
         setEmail('');
         setPassword('');
         setMaidPhone('');
@@ -88,6 +91,7 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
         e.preventDefault();
         setIsLoading(true);
         setMaidError(null);
+        setMaidPlaces(null);
         clearError();
         const id = parseLoginId(maidPhone);
         if (!id) {
@@ -105,7 +109,9 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
             const staff = await staffPhoneLogin(id.phone, maidPasscode);
             if (staff === 'ok') return;
             if (staff === 'too_many') { setMaidError('ลองหลายครั้งเกินไป กรุณารอ 15 นาทีแล้วลองใหม่'); return; }
-            const session = await authenticateHousekeeper(id.phone, maidPasscode);
+            const result = await authenticateHousekeeper(id.phone, maidPasscode);
+            if ('places' in result) { setMaidPlaces(result.places); return; }
+            const session = result;
             if (session) {
                 if (onMaidLogin) {
                     onMaidLogin(session);
@@ -118,6 +124,23 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
         } catch (errRaw) {
             const err = errorInfo(errRaw);
             setMaidError(err.message || 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
+        } finally {
+            setIsLoading(false);
+        }
+    };
+
+    const chooseMaidPlace = async (place: string) => {
+        const id = parseLoginId(maidPhone);
+        if (!id || id.kind !== 'phone') return;
+        setIsLoading(true);
+        setMaidError(null);
+        try {
+            const result = await authenticateHousekeeper(id.phone, maidPasscode, place);
+            if ('places' in result) { setMaidPlaces(result.places); return; }
+            setMaidPlaces(null);
+            if (onMaidLogin) onMaidLogin(result); else window.location.reload();
+        } catch (errRaw) {
+            setMaidError(errorInfo(errRaw).message || 'เกิดข้อผิดพลาดในการเข้าสู่ระบบ');
         } finally {
             setIsLoading(false);
         }
@@ -388,6 +411,18 @@ export default function LoginPage({ onLogin, onRegister, onResetPassword, onMaid
                         {(maidError || error) && (
                             <div className="login-error">
                                 <AlertTriangle size={16} style={{ display: 'inline', marginRight: 4, verticalAlign: 'text-bottom' }} /> {maidError || error}
+                            </div>
+                        )}
+
+                        {maidPlaces && (
+                            <div role="group" aria-label="เลือกสาขา" style={{ display: 'grid', gap: '0.5rem', marginBottom: '0.75rem' }}>
+                                <p style={{ margin: 0, fontWeight: 600 }}>เบอร์นี้ทำงานหลายสาขา เลือกสาขาที่จะเข้า</p>
+                                {maidPlaces.map(p => (
+                                    <button key={p.key} type="button" className="login-button" disabled={isLoading}
+                                        style={{ minHeight: 48 }} onClick={() => chooseMaidPlace(p.key)}>
+                                        {p.name}
+                                    </button>
+                                ))}
                             </div>
                         )}
 

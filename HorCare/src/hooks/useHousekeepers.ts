@@ -110,7 +110,10 @@ const LOGIN_ERRORS: Record<string, string> = {
  * Housekeeper sign-in (login page). The server checks the passcode and returns a Firebase custom token limited to
  * one building; Firestore rules then allow only that building's housekeeping data.
  */
-export async function authenticateHousekeeper(phone: string, passcode: string): Promise<HousekeeperSession> {
+export interface HousekeeperPlace { key: string; name: string }
+
+/** A session, or the branches to choose from when the phone works at several with this passcode (sign in again with `place`). */
+export async function authenticateHousekeeper(phone: string, passcode: string, place?: string): Promise<HousekeeperSession | { places: HousekeeperPlace[] }> {
   const cleanPhone = phone.replace(/\D/g, '');
   if (!cleanPhone || !passcode.trim()) {
     throw new Error('กรุณากรอกเบอร์โทรศัพท์และรหัสผ่าน');
@@ -119,9 +122,10 @@ export async function authenticateHousekeeper(phone: string, passcode: string): 
   const res = await fetch('/api/housekeepers', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ action: 'login', phone: cleanPhone, passcode: passcode.trim() }),
+    body: JSON.stringify({ action: 'login', phone: cleanPhone, passcode: passcode.trim(), ...(place ? { place } : {}) }),
   });
-  const data = await res.json().catch(() => ({})) as { error?: string; token?: string; session?: HousekeeperSession };
+  const data = await res.json().catch(() => ({})) as { error?: string; token?: string; session?: HousekeeperSession; places?: HousekeeperPlace[] };
+  if (res.ok && Array.isArray(data.places) && data.places.length > 0) return { places: data.places };
   if (!res.ok || !data.token || !data.session) {
     throw new Error(LOGIN_ERRORS[data.error ?? ''] ?? 'เข้าสู่ระบบไม่สำเร็จ กรุณาลองใหม่');
   }
