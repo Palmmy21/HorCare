@@ -141,6 +141,27 @@ service cloud.firestore {
       return resource.data.get('is_locked', false) == true;
     }
 
+    // A router record (อินเทอร์เน็ต): only what is needed to open its settings page. The address must be a private one
+    // (10/8, 172.16/12, 192.168/16) and unknown fields are refused, so a password can never be stored in a field of its own.
+    // Same limits as src/shared/routers.ts.
+    function validRouter(buildingId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['building_id', 'name', 'ip_address', 'protocol', 'created_by', 'created_at', 'updated_at'])
+        && d.keys().hasOnly(['building_id', 'name', 'ip_address', 'protocol', 'port', 'location', 'brand_model', 'isp', 'note',
+                             'created_by', 'created_at', 'updated_at'])
+        && d.building_id == buildingId
+        && d.name is string && d.name.size() > 0 && d.name.size() <= 60
+        && d.ip_address is string
+        && d.ip_address.matches('^(10[.](25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])|172[.](1[6-9]|2[0-9]|3[01])|192[.]168)[.](25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])[.](25[0-5]|2[0-4][0-9]|1[0-9][0-9]|[1-9]?[0-9])$')
+        && d.protocol in ['http', 'https']
+        && (!('port' in d) || (d.port is int && d.port >= 1 && d.port <= 65535))
+        && d.get('location', '') is string && d.get('location', '').size() <= 100
+        && d.get('brand_model', '') is string && d.get('brand_model', '').size() <= 100
+        && d.get('isp', '') is string && d.get('isp', '').size() <= 60
+        && d.get('note', '') is string && d.get('note', '').size() <= 300
+        && d.updated_at == request.time;
+    }
+
     // Fields only the backend (or admin) should write — never the user directly (updates only)
     function isWritingProtectedFields() {
       let protectedFields = ['license', 'subscription_id', 'subscription_status',
@@ -205,6 +226,18 @@ service cloud.firestore {
         match /parking_spots/{spotId} {
           allow read: if (isOwner(userId) && isNotBanned()) || memberOn(userId, buildingId);
           allow write: if ownerWrites(userId) || memberCan(userId, buildingId, 'room.update');
+        }
+        // Wi-Fi routers (อินเทอร์เน็ต). The owner manages them; an assistant who manages THIS property may only look and open.
+        // Tenants, housekeepers and other owners never see them.
+        match /routers/{routerId} {
+          allow read: if (isOwner(userId) && isNotBanned()) || memberHasPermOn(userId, buildingId, 'property.update');
+          allow create: if ownerWrites(userId) && validRouter(buildingId)
+                        && exists(/databases/$(database)/documents/users/$(userId)/buildings/$(buildingId))
+                        && request.resource.data.created_by == request.auth.uid
+                        && request.resource.data.created_at == request.time;
+          allow update: if ownerWrites(userId) && validRouter(buildingId)
+                        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['created_by', 'created_at']);
+          allow delete: if ownerWrites(userId);
         }
         match /bills/{billId} {
           allow read: if (isOwner(userId) && isNotBanned()) || memberOn(userId, buildingId) || isHousekeeper(userId, buildingId);

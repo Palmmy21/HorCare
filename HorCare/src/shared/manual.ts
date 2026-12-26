@@ -4,6 +4,8 @@
 //   1. update (or add) its section below,
 //   2. add a line to MANUAL_CHANGES (newest first).
 
+import { ROUTER_FIND_IP, ROUTER_NO_PASSWORD, ROUTER_NOTICES, ROUTER_TROUBLESHOOTING } from './routers.js';
+
 export type ManualGroup = 'start' | 'daily' | 'money' | 'line' | 'market' | 'team' | 'settings' | 'trouble';
 
 export const MANUAL_GROUPS: { id: ManualGroup; title: string }[] = [
@@ -87,6 +89,40 @@ export const MANUAL_SECTIONS: ManualSection[] = [
   {
     id: 'parking', group: 'start', view: 'parking', title: 'ที่จอดรถ', who: 'เจ้าของ แอดมิน',
     summary: 'บันทึกช่องจอดและทะเบียนรถของแต่ละห้อง ใช้ตรวจรถที่จอดและคิดค่าที่จอด',
+  },
+  {
+    id: 'internet', group: 'start', view: 'internet', title: 'อินเทอร์เน็ต: ปุ่มเข้าเราเตอร์', who: 'เจ้าของ (ผู้จัดการอาคารดูและเปิดได้)',
+    summary: 'บันทึก IP ของเราเตอร์ไว้ แล้วกดปุ่มเดียวเพื่อเปิดหน้าตั้งค่าเราเตอร์ของตัวเอง การตัดเน็ต เปลี่ยนรหัส WiFi และดูเครื่องที่ต่ออยู่ ทำในหน้าของเราเตอร์',
+    steps: [
+      { title: 'ตั้งค่าครั้งแรก', items: [
+        'ไปที่หอ แล้วต่อ WiFi ของเราเตอร์ตัวที่จะเพิ่ม',
+        'หา IP ของเราเตอร์ (ดูหัวข้อ "วิธีหา IP" ด้านล่าง)',
+        'เปิดหน้า "อินเทอร์เน็ต" กด "เพิ่มเราเตอร์"',
+        'ใส่ชื่อ จุดที่ติดตั้ง และ IP แล้วกดบันทึก',
+        'กด "เข้าเราเตอร์" เพื่อลองว่าเปิดได้',
+      ] },
+      { title: 'วิธีหา IP (ใช้วิธีใดวิธีหนึ่ง)', items: ROUTER_FIND_IP },
+      { title: 'ใช้งานแต่ละครั้ง', items: [
+        'ต่อ WiFi ของเราเตอร์ตัวนั้น และปิด VPN ถ้าเปิดอยู่',
+        'เลือกเราเตอร์ แล้วกด "เข้าเราเตอร์"',
+        'ล็อกอินด้วยรหัสผู้ดูแลของเราเตอร์ ซึ่งเป็นคนละรหัสกับ WiFi และ HorCare',
+        'แก้ไข แล้วกดบันทึกในหน้าเราเตอร์',
+      ] },
+      { title: 'อยากทำอะไร ให้หาเมนูไหนในหน้าเราเตอร์ (ชื่อต่างกันตามยี่ห้อ บางรุ่นมีไม่ครบ)', items: [
+        'ตัดเน็ตเฉพาะเครื่อง: Parental Control, MAC Filter, Access Control',
+        'ดูเครื่องที่ต่ออยู่: Connected Devices, DHCP Client List',
+        'เปลี่ยนชื่อหรือรหัส WiFi: WLAN, Wireless, Wi-Fi Settings',
+        'จำกัดความเร็ว: QoS, Bandwidth Control',
+      ] },
+      { title: 'เรื่องที่ต้องรู้ก่อนตัดเน็ต', items: [
+        'ถ้าหลายห้องใช้เราเตอร์ตัวเดียวกัน จะเห็นเป็นเครื่อง ไม่เห็นเลขห้อง',
+        'เครื่องที่ถูกบล็อกอาจกลับมาต่อได้ถ้าเปลี่ยน MAC address',
+      ] },
+      { title: 'ข้อจำกัด', items: [...ROUTER_NOTICES, ROUTER_NO_PASSWORD] },
+    ],
+    tips: ['ใช้กับบ้านได้ด้วย: เพิ่มบ้านเป็นสาขาที่ไม่มีห้อง แล้วเพิ่มเราเตอร์ได้เลย'],
+    problems: [{ problem: 'เปิดหน้าเราเตอร์ไม่ได้', fix: ROUTER_TROUBLESHOOTING }],
+    keywords: ['เราเตอร์', 'router', 'wifi', 'ไวไฟ', 'เน็ต', 'ตัดเน็ต', 'รหัส WiFi', 'IP'],
   },
 
   // ── งานประจำวัน ───────────────────────────────────────────────────────────
@@ -436,6 +472,12 @@ export const MANUAL_SECTIONS: ManualSection[] = [
 
 /** What changed, newest first: shown at the top of the manual so the team sees what is new. */
 export const MANUAL_CHANGES: { date: string; items: string[] }[] = [
+  {
+    date: '2026-12-26',
+    items: [
+      'หน้าใหม่ "อินเทอร์เน็ต": บันทึก IP ของเราเตอร์ได้หลายตัวต่อสาขา แล้วกด "เข้าเราเตอร์" เพื่อเปิดหน้าตั้งค่าของเราเตอร์ (ต้องต่อ WiFi ของเราเตอร์ตัวนั้นก่อน)',
+    ],
+  },
   {
     date: '2026-12-15',
     items: [
