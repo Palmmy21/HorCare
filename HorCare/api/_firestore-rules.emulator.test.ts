@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
 import { assertFails, assertSucceeds, initializeTestEnvironment, type RulesTestEnvironment } from '@firebase/rules-unit-testing';
-import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
+import { collection, deleteDoc, deleteField, doc, getDoc, getDocs, query, serverTimestamp, setDoc, updateDoc, where, type Firestore } from 'firebase/firestore';
 import { permissionsForRole, type Permission } from '../src/shared/permissions.js';
 
 const EMULATOR = process.env.FIRESTORE_EMULATOR_HOST;
@@ -143,10 +143,15 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertSucceeds(updateDoc(doc(desk, `${A}/bills/b1`), { payment_status: 'paid', paid_amount: 4000, payment_method: 'cash', paid_method: 'manual' }));
         });
 
-        it('payment.update may undo a payment but not change amounts', async () => {
+        it('payment.update may undo a payment, and add charges or discounts to an open bill (แก้ไขบิล)', async () => {
             const fin = as('fin');
             await assertSucceeds(updateDoc(doc(fin, `${A}/bills/paid`), { payment_status: 'unpaid', paid_at: '' }));
-            await assertFails(updateDoc(doc(fin, `${A}/bills/b1`), { total_bill: 1 }));
+            const extras = { adjustments: [{ label: 'ส่วนลด', amount: -100 }], bill_note: 'ลดให้', total_bill: 3900 };
+            await assertSucceeds(updateDoc(doc(fin, `${A}/bills/b1`), extras));
+            // never a closed bill, never the readings, and not for staff who only take payments
+            await assertFails(updateDoc(doc(fin, `${A}/bills/locked`), extras));
+            await assertFails(updateDoc(doc(fin, `${A}/bills/b1`), { curr_elec: 1, total_bill: 1 }));
+            await assertFails(updateDoc(doc(as('desk'), `${A}/bills/b1`), { ...extras, total_bill: 1 }));
         });
 
         it('meter recording changes readings on open bills only, never payments', async () => {
@@ -277,6 +282,77 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertFails(getDoc(doc(admin, `${A}/tenants/r1`)));
             await assertFails(setDoc(doc(admin, `${A}/rooms/r9`), { room_number: '999' }));
             await assertFails(updateDoc(doc(admin, `${A}/rooms/r1`), { rent_amount: 1 }));
+        });
+    });
+
+    describe('routers (อินเทอร์เน็ต)', () => {
+        const router = (over: Record<string, unknown> = {}) => ({
+            building_id: 'bA', name: 'เราเตอร์ชั้น 1', ip_address: '192.168.1.1', protocol: 'http',
+            created_by: OWNER, created_at: serverTimestamp(), updated_at: serverTimestamp(), ...over,
+        });
+        const add = (db: Firestore, over: Record<string, unknown> = {}, base = A) => setDoc(doc(collection(db, `${base}/routers`)), router(over));
+
+        beforeEach(async () => {
+            await env.withSecurityRulesDisabled(async ctx => {
+                for (const b of ['bA', 'bB']) {
+                    await setDoc(doc(ctx.firestore(), `users/${OWNER}/buildings/${b}/routers/w1`), { ...router({ building_id: b, created_at: new Date(0), updated_at: new Date(0) }) });
+                }
+                await setDoc(doc(ctx.firestore(), 'users/other'), { uid: 'other', license: 'active', access_until: 0 });
+                await setDoc(doc(ctx.firestore(), 'users/lapsed'), { uid: 'lapsed', license: 'small', access_until: 1 });
+                await setDoc(doc(ctx.firestore(), 'users/lapsed/buildings/bL'), { name: 'L', order: 0 });
+            });
+        });
+
+        it('the owner lists, adds, edits and deletes; private addresses only', async () => {
+            const o = as(OWNER);
+            await assertSucceeds(getDocs(collection(o, `${A}/routers`)));
+            for (const ip_address of ['192.168.1.1', '10.0.0.1', '172.16.0.1', '172.31.255.254']) await assertSucceeds(add(o, { ip_address }));
+            for (const ip_address of ['8.8.8.8', '172.32.0.1', '172.15.0.1', '192.168.1.999', 'example.com', '192.168.1.1@evil.com', '192.168.1.1/x', '', 5]) await assertFails(add(o, { ip_address }));
+            await assertSucceeds(add(o, { protocol: 'https', port: 8443, location: 'ชั้น 1', brand_model: 'X', isp: 'Y', note: 'Z' }));
+            await assertSucceeds(updateDoc(doc(o, `${A}/routers/w1`), { ip_address: '10.0.0.1', port: 8080, updated_at: serverTimestamp() }));
+            await assertSucceeds(updateDoc(doc(o, `${A}/routers/w1`), { port: deleteField(), updated_at: serverTimestamp() }));
+            await assertFails(updateDoc(doc(o, `${A}/routers/w1`), { ip_address: '8.8.8.8', updated_at: serverTimestamp() }));
+            await assertFails(updateDoc(doc(o, `${A}/routers/w1`), { created_by: 'someone', updated_at: serverTimestamp() }));
+            await assertSucceeds(deleteDoc(doc(o, `${A}/routers/w1`)));
+        });
+
+        it('needs its building, sane fields and no others: there is nowhere to put a password', async () => {
+            const o = as(OWNER);
+            const noBuilding: Record<string, unknown> = router();
+            delete noBuilding.building_id;
+            await assertFails(setDoc(doc(o, `${A}/routers/x`), noBuilding));
+            await assertFails(add(o, { building_id: 'bB' }));
+            await assertFails(add(o, { building_id: 'ghost' }, `users/${OWNER}/buildings/ghost`));
+            for (const over of [{ password: 'x' }, { url: 'http://evil' }, { protocol: 'ftp' }, { name: '' }, { port: 0 }, { port: 65536 }, { port: '80' }, { note: 'x'.repeat(301) },
+                { created_by: 'someone' }, { created_at: new Date(0) }]) await assertFails(add(o, over));
+        });
+
+        it('a property manager looks but does not touch, on their own property only', async () => {
+            const mgr = as('mgr');
+            await assertSucceeds(getDocs(collection(mgr, `${A}/routers`)));
+            await assertFails(getDocs(collection(mgr, `${B}/routers`)));
+            await assertFails(add(mgr, { created_by: 'mgr' }));
+            await assertFails(updateDoc(doc(mgr, `${A}/routers/w1`), { name: 'x', updated_at: serverTimestamp() }));
+            await assertFails(deleteDoc(doc(mgr, `${A}/routers/w1`)));
+        });
+
+        it('tenants, other owners, other staff and housekeepers see nothing', async () => {
+            for (const who of [as(null), as('stranger'), as('other'), as('desk'), as('fin'), as('meter'), maid()]) {
+                await assertFails(getDoc(doc(who, `${A}/routers/w1`)));
+                await assertFails(getDocs(collection(who, `${A}/routers`)));
+                await assertFails(add(who));
+            }
+        });
+
+        it('a lapsed plan keeps reading but not writing, like the rest of the property', async () => {
+            const l = as('lapsed');
+            await assertSucceeds(getDocs(collection(l, 'users/lapsed/buildings/bL/routers')));
+            await assertFails(add(l, { building_id: 'bL', created_by: 'lapsed' }, 'users/lapsed/buildings/bL'));
+        });
+
+        it('each person records that they read the notice, on their own profile only', async () => {
+            await assertSucceeds(updateDoc(doc(as(OWNER), `users/${OWNER}`), { router_notice_accepted_at: serverTimestamp() }));
+            await assertFails(updateDoc(doc(as('mgr'), `users/${OWNER}`), { router_notice_accepted_at: serverTimestamp() }));
         });
     });
 });

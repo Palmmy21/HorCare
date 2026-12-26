@@ -12,7 +12,7 @@ export function navGroupDefs(isMarket: boolean): NavGroupDef[] {
   return [
     // Real-estate ERP modules: property → leasing → billing → accounting → operations → residents → system
     { id: 'overview', label: 'ภาพรวม', items: ['dashboard'] },
-    { id: 'property', label: isMarket ? 'แผงค้า' : 'ทรัพย์สิน', items: ['floorplan', 'rooms', 'parking'] },
+    { id: 'property', label: isMarket ? 'แผงค้า' : 'ทรัพย์สิน', items: ['floorplan', 'rooms', 'parking', 'internet'] },
     // people first: the tenant list is daily work, the leasing pipeline is occasional
     { id: 'leasing', label: isMarket ? 'ผู้ค้าและสัญญา' : 'ผู้เช่าและสัญญา', items: ['tenants', 'leasing'] },
     // the monthly money flow in the order it is done: read meters → issue & send bills → take payment

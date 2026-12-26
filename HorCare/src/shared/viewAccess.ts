@@ -7,6 +7,8 @@ export const VIEW_PERMISSIONS: Record<string, Permission[] | null | 'owner'> = {
   dashboard: null,
   rooms: ['room.read'],
   parking: ['room.read'],
+  // routers: only an assistant who manages the property, and only to look and open (adding / editing is the owner's — Firestore rules)
+  internet: ['property.update'],
   floorplan: ['room.read'],
   collections: ['collections.read', 'booking.read'],
   recording: ['meter.record', 'meter.read'],

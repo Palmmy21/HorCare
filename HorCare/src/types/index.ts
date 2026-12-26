@@ -39,6 +39,7 @@ export interface UserProfile {
   line_support_user_id?: string; // LINE User ID from the Support OA
   phone?: string;
   referral_sources?: string[];
+  router_notice_accepted_at?: unknown; // Firestore timestamp — read the router limits (อินเทอร์เน็ต) once, before opening a router
 }
 
 export interface InitialBuildingConfig {

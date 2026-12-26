@@ -4,7 +4,7 @@ import {
   LayoutDashboard, Settings as SettingsIcon,
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
   ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
-  Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight, Globe2,
+  Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight, Globe2, Router as RouterIcon,
 } from 'lucide-react';
 import { OPEN_VIEW_EVENT } from './utils/openView';
 import { useAuth } from './hooks/useAuth';
@@ -73,6 +73,7 @@ const AccountingPage = lazy(() => import('./components/Accounting/AccountingPage
 const LedgerPage = lazy(() => import('./components/Ledger/LedgerPage'));
 const FloorPlanPage = lazy(() => import('./components/FloorPlan/FloorPlanPage'));
 const ParkingPage = lazy(() => import('./components/Parking/ParkingPage'));
+const InternetPage = lazy(() => import('./components/Internet/InternetPage'));
 const LeasingPage = lazy(() => import('./components/Leasing/LeasingPage'));
 const CollectionsPage = lazy(() => import('./components/Collections/CollectionsPage'));
 const MessagesPage    = lazy(() => import('./components/Messages/MessagesPage'));
@@ -124,7 +125,7 @@ function PageLoader({ fullScreen = false }: { fullScreen?: boolean }) {
 /** Screens that follow the chosen building (ตึก) of the property. */
 const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels'];
 
-const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
+const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'internet', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
 type ViewMode = (typeof VIEW_MODES)[number];
 const isViewMode = (v: unknown): v is ViewMode => typeof v === 'string' && (VIEW_MODES as readonly string[]).includes(v);
 const OPS_TABS: OpsTab[] = ['maintenance', 'cleaning', 'team', 'vendors', 'stock', 'assets', 'expenses', 'fines', 'common_fees'];
@@ -248,6 +249,8 @@ function App() {
   };
   // Set by the branch page's badges / account menu; dropped once the user leaves that screen.
   const [paymentsFilter, setPaymentsFilter] = useState<'unpaid' | null>(null);
+  // The manual opened from a page starts on that page's section; dropped once the user leaves the manual.
+  const [manualSection, setManualSection] = useState<string | null>(null);
   /** โปรไฟล์ของฉัน: open on this section, or closed. */
   const [profileOpen, setProfileOpen] = useState<ProfileSection | null>(null);
 
@@ -657,6 +660,7 @@ function App() {
     { id: 'floorplan'   as ViewMode, icon: MapIcon,         label: PLAN_LABELS[planKindOf(config?.building_type)].title },
     { id: 'rooms'       as ViewMode, icon: terms.isMarket ? Store : DoorOpen, label: terms.manageUnitsLabel || 'จัดการห้อง' },
     { id: 'parking'     as ViewMode, icon: Car,             label: 'ที่จอดรถ' },
+    { id: 'internet'    as ViewMode, icon: RouterIcon,      label: 'อินเทอร์เน็ต' },
     ...(collectionStyle !== 'monthly' ? [{ id: 'collections' as ViewMode, icon: Banknote, label: collectionStyle === 'stall' ? 'เก็บเงินแผง' : 'เก็บค่าห้อง' }] : []),
     ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: Gauge, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
     { id: 'tenants'     as ViewMode, icon: Users,           label: terms.tenantLabel || 'ผู้เช่า' },
@@ -704,6 +708,7 @@ function App() {
     : allowedNavItems.filter(i => !ADVANCED_NAV_IDS.includes(i.id) || i.id === currentView);
 
   if (paymentsFilter && currentView !== 'payments') setPaymentsFilter(null);
+  if (manualSection && currentView !== 'manual') setManualSection(null);
   if (settingsInitialTab && currentView !== 'settings') setSettingsInitialTab(undefined);
   // A staff account is kept on screens it may open (corrected while rendering, like the housekeeper session above).
   if (isStaff && !canOpenView(currentView, staffPermissions)) {
@@ -735,6 +740,7 @@ function App() {
     security: 'ความปลอดภัย',
     floorplan: PLAN_LABELS[planKindOf(config?.building_type)].title,
     parking: 'ที่จอดรถ',
+    internet: 'อินเทอร์เน็ต',
     invoices: 'รูปแบบใบแจ้งหนี้',
     currency: 'สกุลเงินต่างประเทศ',
     market: 'ตลาด & ตรวจยอด',
@@ -1623,6 +1629,19 @@ function App() {
           />
         )}
 
+        {currentView === 'internet' && user && !maidSession && (
+          <InternetPage
+            key={activeBuildingId ?? ''}
+            ownerUid={orgUid}
+            userUid={user.uid}
+            buildingId={buildings.some(b => b.id === activeBuildingId) ? activeBuildingId : null}
+            buildingName={activeBuilding?.name}
+            canEdit={!isStaff}
+            noticeAccepted={!!profile?.router_notice_accepted_at}
+            onOpenManual={() => { setManualSection('internet'); setCurrentView('manual'); }}
+          />
+        )}
+
         {currentView === 'rooms' && (
           <RoomManagement
             rooms={scopedRooms}
@@ -1868,6 +1887,7 @@ function App() {
         {currentView === 'manual' && (
           <Suspense fallback={<PageSkeleton />}>
             <ManualPage
+              initialSection={manualSection}
               canOpen={v => isViewMode(v) && !hiddenViews.includes(v) && (!isStaff || canOpenView(v, staffPermissions))}
               onOpen={v => { if (isViewMode(v)) setCurrentView(v); }}
             />

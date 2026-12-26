@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { BookOpenText, ChevronDown, ExternalLink, LifeBuoy, Search, Sparkles } from 'lucide-react';
 import { MANUAL_CHANGES, MANUAL_GROUPS, searchManual, type ManualSection } from '../../shared/manual';
 
@@ -9,12 +9,17 @@ interface Props {
   canOpen?: (view: string) => boolean;
 }
 
+interface PageProps extends Props {
+  /** Section id to start on, already open and scrolled to. */
+  initialSection?: string | null;
+}
+
 const card: React.CSSProperties = { background: 'var(--color-white, #fff)', border: '1px solid var(--color-gray-200, #DCE5EF)', borderRadius: 14, padding: '1rem 1.1rem' };
 
 function Section({ s, open, onToggle, onOpen, canOpen }: { s: ManualSection; open: boolean; onToggle: () => void } & Props) {
   const openable = s.view && s.view !== 'manual' && onOpen && (!canOpen || canOpen(s.view));
   return (
-    <article id={`manual-${s.id}`} style={{ ...card, padding: 0, overflow: 'hidden' }}>
+    <article id={`manual-${s.id}`} style={{ ...card, padding: 0, overflow: 'hidden', scrollMarginTop: 80 }}>
       <button type="button" onClick={onToggle} aria-expanded={open}
         style={{ width: '100%', display: 'flex', gap: 10, alignItems: 'flex-start', textAlign: 'left', padding: '0.9rem 1.1rem', background: 'transparent', border: 'none', cursor: 'pointer', color: 'inherit', font: 'inherit' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
@@ -65,9 +70,12 @@ function Section({ s, open, onToggle, onOpen, canOpen }: { s: ManualSection; ope
 }
 
 /** คู่มือการใช้งาน: every screen and every LINE chat, step by step, and what to do when something goes wrong. */
-export default function ManualPage({ onOpen, canOpen }: Props) {
+export default function ManualPage({ onOpen, canOpen, initialSection }: PageProps) {
   const [query, setQuery] = useState('');
-  const [openIds, setOpenIds] = useState<Set<string>>(new Set());
+  const [openIds, setOpenIds] = useState<Set<string>>(() => new Set(initialSection ? [initialSection] : []));
+  useEffect(() => {
+    if (initialSection) document.getElementById(`manual-${initialSection}`)?.scrollIntoView();
+  }, [initialSection]);
   const found = useMemo(() => searchManual(query), [query]);
   const searching = query.trim() !== '';
   const toggle = (id: string) => setOpenIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
