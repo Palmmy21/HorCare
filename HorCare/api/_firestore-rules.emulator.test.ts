@@ -143,10 +143,15 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertSucceeds(updateDoc(doc(desk, `${A}/bills/b1`), { payment_status: 'paid', paid_amount: 4000, payment_method: 'cash', paid_method: 'manual' }));
         });
 
-        it('payment.update may undo a payment but not change amounts', async () => {
+        it('payment.update may undo a payment, and add charges or discounts to an open bill (แก้ไขบิล)', async () => {
             const fin = as('fin');
             await assertSucceeds(updateDoc(doc(fin, `${A}/bills/paid`), { payment_status: 'unpaid', paid_at: '' }));
-            await assertFails(updateDoc(doc(fin, `${A}/bills/b1`), { total_bill: 1 }));
+            const extras = { adjustments: [{ label: 'ส่วนลด', amount: -100 }], bill_note: 'ลดให้', total_bill: 3900 };
+            await assertSucceeds(updateDoc(doc(fin, `${A}/bills/b1`), extras));
+            // never a closed bill, never the readings, and not for staff who only take payments
+            await assertFails(updateDoc(doc(fin, `${A}/bills/locked`), extras));
+            await assertFails(updateDoc(doc(fin, `${A}/bills/b1`), { curr_elec: 1, total_bill: 1 }));
+            await assertFails(updateDoc(doc(as('desk'), `${A}/bills/b1`), { ...extras, total_bill: 1 }));
         });
 
         it('meter recording changes readings on open bills only, never payments', async () => {
