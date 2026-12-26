@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback, lazy, Suspense } from 'react';
-import { STARTING_PLAN, baht } from './shared/plans';
+import { STARTING_PLAN, baht, isProOrAbove } from './shared/plans';
 import {
   LayoutDashboard, Settings as SettingsIcon,
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
@@ -1636,9 +1636,13 @@ function App() {
             userUid={user.uid}
             buildingId={buildings.some(b => b.id === activeBuildingId) ? activeBuildingId : null}
             buildingName={activeBuilding?.name}
+            rooms={rooms}
+            unitName={terms.unitName}
             canEdit={!isStaff}
             noticeAccepted={!!profile?.router_notice_accepted_at}
-            onOpenManual={() => { setManualSection('internet'); setCurrentView('manual'); }}
+            hasPro={planProfile ? isProOrAbove(planProfile.license) : false}
+            onLocked={setShowFeatureLockedModal}
+            onOpenManual={section => { setManualSection(section); setCurrentView('manual'); }}
           />
         )}
 

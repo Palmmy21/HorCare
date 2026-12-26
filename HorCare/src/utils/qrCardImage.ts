@@ -26,7 +26,18 @@ function fitText(ctx: CanvasRenderingContext2D, text: string, weight: number, si
     } while (ctx.measureText(text).width > maxWidth && px > 24);
 }
 
-export async function renderQrCardJpeg(card: QrCardInput): Promise<Blob> {
+interface Drawing {
+    top?: string;
+    title: string;
+    /** What the QR holds. */
+    data: string;
+    /** Under the QR. */
+    lines: string[];
+    /** Last line, small and in fixed-width letters. */
+    small?: string;
+}
+
+async function drawCard(card: Drawing): Promise<Blob> {
     // canvas text uses the page's fonts only once they are loaded
     await document.fonts?.ready;
     const canvas = document.createElement('canvas');
@@ -40,18 +51,17 @@ export async function renderQrCardJpeg(card: QrCardInput): Promise<Blob> {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    if (card.dormName) {
+    if (card.top) {
         ctx.fillStyle = '#557089';
-        fitText(ctx, card.dormName, 500, 48, W - 160);
-        ctx.fillText(card.dormName, W / 2, 110);
+        fitText(ctx, card.top, 500, 48, W - 160);
+        ctx.fillText(card.top, W / 2, 110);
     }
     ctx.fillStyle = '#102A43';
-    const title = `${card.unitName} ${card.roomNumber}`;
-    fitText(ctx, title, 800, 112, W - 160);
-    ctx.fillText(title, W / 2, 220);
+    fitText(ctx, card.title, 800, 112, W - 160);
+    ctx.fillText(card.title, W / 2, 220);
 
     // level M, as on the printed card: a card on a door gets scuffed. Drawn module by module so the edges stay sharp.
-    const qr = QRCode.create(card.link, { errorCorrectionLevel: 'M' });
+    const qr = QRCode.create(card.data, { errorCorrectionLevel: 'M' });
     const n = qr.modules.size;
     const quiet = 2;
     const cell = Math.floor(QR_SIZE / (n + quiet * 2));
@@ -66,15 +76,33 @@ export async function renderQrCardJpeg(card: QrCardInput): Promise<Blob> {
     }
 
     ctx.fillStyle = '#334E68';
-    ctx.font = `500 44px ${FONT}`;
-    ctx.fillText('สแกนด้วยมือถือ แล้วทำตามหน้าจอ', W / 2, top + size + 90);
-    ctx.fillText('รับบิลและแจ้งชำระผ่าน LINE ได้ทันที', W / 2, top + size + 150);
-    ctx.fillStyle = '#8FA3B8';
-    ctx.font = `500 34px ui-monospace, Menlo, Consolas, monospace`;
-    ctx.fillText(card.code, W / 2, top + size + 240);
+    card.lines.forEach((line, i) => {
+        fitText(ctx, line, 500, 44, W - 120);
+        ctx.fillText(line, W / 2, top + size + 90 + i * 60);
+    });
+    if (card.small) {
+        ctx.fillStyle = '#8FA3B8';
+        ctx.font = `500 34px ui-monospace, Menlo, Consolas, monospace`;
+        ctx.fillText(card.small, W / 2, top + size + 240);
+    }
 
     return new Promise<Blob>((resolve, reject) => {
         canvas.toBlob(b => (b ? resolve(b) : reject(new Error('could not make the image'))), 'image/jpeg', 0.92);
+    });
+}
+
+export function renderQrCardJpeg(card: QrCardInput): Promise<Blob> {
+    return drawCard({
+        top: card.dormName, title: `${card.unitName} ${card.roomNumber}`, data: card.link,
+        lines: ['สแกนด้วยมือถือ แล้วทำตามหน้าจอ', 'รับบิลและแจ้งชำระผ่าน LINE ได้ทันที'], small: card.code,
+    });
+}
+
+/** The Wi-Fi join card (อินเทอร์เน็ต → QR WiFi) as a picture. */
+export function renderWifiCardJpeg(card: { dormName?: string; ssid: string; password: string; qr: string; note?: string }): Promise<Blob> {
+    return drawCard({
+        top: card.dormName, title: 'สแกนเพื่อต่อ WiFi', data: card.qr,
+        lines: [`WiFi: ${card.ssid}`, ...(card.password ? [`รหัส: ${card.password}`] : ['ไม่มีรหัส']), ...(card.note ? [card.note] : [])],
     });
 }
 

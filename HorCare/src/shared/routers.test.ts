@@ -70,7 +70,7 @@ describe('who sees the screen', () => {
 
 describe('HorCare never calls a router itself', () => {
   it('the page only holds links, and claims no connection status', () => {
-    for (const f of ['src/components/Internet/InternetPage.tsx', 'src/hooks/useRouters.ts']) {
+    for (const f of ['src/components/Internet/RouterLinks.tsx', 'src/hooks/useRouters.ts']) {
       const code = readFileSync(f, 'utf8');
       expect(code).not.toMatch(/fetch\(|<iframe|XMLHttpRequest|sendBeacon|<img|WebSocket/);
       expect(code).not.toMatch(/เชื่อมต่อแล้ว|ออนไลน์/);

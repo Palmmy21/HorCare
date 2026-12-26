@@ -355,4 +355,16 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertFails(updateDoc(doc(as('mgr'), `users/${OWNER}`), { router_notice_accepted_at: serverTimestamp() }));
         });
     });
+
+    // แอดมินเน็ต: Wi-Fi passwords and router keys are served by /api/network only
+    it('nobody reads or writes the network admin data from a browser, the owner included', async () => {
+        const paths = ['net_tokens/abc', ...['net_gateways/g1', 'net_live/g1', 'net_usage/g1_2026-12-26', 'net_config/main', 'net_wifi/w1'].map(p => `${A}/${p}`)];
+        await env.withSecurityRulesDisabled(async ctx => { for (const p of paths) await setDoc(doc(ctx.firestore() as unknown as Firestore, p), { json: '{}', password: 'x' }); });
+        for (const who of [as(null), as('stranger'), as(OWNER), as('mgr')]) {
+            for (const p of paths) {
+                await assertFails(getDoc(doc(who, p)));
+                await assertFails(setDoc(doc(who, p), { json: '{}' }));
+            }
+        }
+    });
 });
