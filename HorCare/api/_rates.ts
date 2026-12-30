@@ -16,6 +16,7 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin, db } from './_firebase.js';
 import { writeAudit } from './_audit.js';
+import { liveHousekeeper, ownerLicenseActive } from './_rbac.js';
 import { isRole, permissionsForRole, type MemberDoc } from '../src/shared/permissions.js';
 
 export const config = { maxDuration: 15 };
@@ -110,11 +111,9 @@ async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: stri
     if (typeof decoded.hk_maid === 'string' && decoded.hk_maid) {
         // a housekeeper's custom token counts only for its own building, while the record is active and its
         // session_version still matches (the same test as firestore.rules isHousekeeper)
-        if (decoded.hk_owner !== ownerUid || decoded.hk_building !== buildingId) return forbid();
-        const maid = (await db.doc(`users/${ownerUid}/buildings/${buildingId}/housekeepers/${decoded.hk_maid}`).get()).data() as
-            { name?: string; is_active?: boolean; session_version?: number } | undefined;
-        if (!maid || maid.is_active === false || (maid.session_version ?? 0) !== (decoded.hk_ver ?? -1)) return forbid();
-        return { uid: decoded.uid, name: maid.name ? `${maid.name} (แม่บ้าน)` : 'แม่บ้าน', role: 'housekeeper' };
+        const hk = await liveHousekeeper(decoded, ownerUid, buildingId);
+        if (!hk) return forbid();
+        return { uid: hk.uid, name: hk.displayName, role: 'housekeeper' };
     }
 
     const profile = (await db.doc(`users/${decoded.uid}`).get()).data();
@@ -128,14 +127,6 @@ async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: stri
     const places = Array.isArray(member.property_ids) ? member.property_ids : [];
     if (!places.includes('*') && !places.includes(buildingId)) return forbid();
     return { uid: decoded.uid, name, role: member.role };
-}
-
-/** Same as firestore.rules licenseActive: writes need a licence that has not run out. */
-async function ownerLicenseActive(ownerUid: string): Promise<boolean> {
-    const u = (await db.doc(`users/${ownerUid}`).get()).data() as { license?: string; access_until?: number; status?: string } | undefined;
-    if (!u || u.status === 'banned') return false;
-    const until = u.access_until ?? 0;
-    return u.license === 'active' || until === 0 || until > Date.now();
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);

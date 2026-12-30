@@ -8,6 +8,8 @@ import { db } from '../../firebase/config';
 import { useCleaningRequests } from '../../hooks/useCleaningRequests';
 import type { CleaningRequest, HousekeeperSession } from '../../types';
 import { CLEANING_SERVICE_CONFIG, CLEANING_STATUS_CONFIG } from './CleaningPage';
+import MaidRoomsPanel from './MaidRoomsPanel';
+import { useMyRoomGrants } from '../../hooks/useMyRoomGrants';
 
 // ── Lazy Photo Component ───────────────────────────────────────────────────────
 function MaidPhotoViewer({ uid, buildingId, req }: { uid: string; buildingId: string; req: CleaningRequest }) {
@@ -67,6 +69,7 @@ export default function MaidPortalView({ session, buildingName, onGoToRecording,
     session.building_id
   );
 
+  const roomGrants = useMyRoomGrants(session);
   const [activeTab, setActiveTab] = useState<'todo' | 'done'>('todo');
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [completingReq, setCompletingReq] = useState<CleaningRequest | null>(null);
@@ -197,6 +200,9 @@ export default function MaidPortalView({ session, buildingName, onGoToRecording,
         </div>
         <ChevronRight size={20} style={{ color: '#8FA3B8' }} />
       </div>
+
+      {/* ── Rooms: add / edit, only when the owner allowed it ────── */}
+      <MaidRoomsPanel session={session} grants={roomGrants} />
 
       {/* ── Tabs: งานที่ต้องทำ vs ประวัติงานเสร็จสิ้น ──────────────── */}
       <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '2px solid #DCE5EF' }}>

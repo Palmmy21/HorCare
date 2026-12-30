@@ -739,6 +739,8 @@ export interface Housekeeper {
   session_version?: number;
   /** True after an old plain-text passcode was removed: the owner must set a new one. */
   needs_passcode?: boolean;
+  /** What the owner allowed this housekeeper to do with rooms (src/shared/housekeeperRooms.ts); set by the owner only. */
+  permissions?: import('../shared/housekeeperRooms.js').HousekeeperGrant[];
   notes?: string;
   created_at: string;
   updated_at?: string;

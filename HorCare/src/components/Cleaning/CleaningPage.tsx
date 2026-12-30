@@ -6,11 +6,12 @@ import {
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { doc, getDoc } from 'firebase/firestore';
-import { db } from '../../firebase/config';
+import { auth, db } from '../../firebase/config';
 import { useCleaningRequests } from '../../hooks/useCleaningRequests';
 import { useHousekeepers } from '../../hooks/useHousekeepers';
 import { ApiError } from '../../utils/api';
 import type { CleaningRequest, CleaningServiceType, Housekeeper, Room } from '../../types';
+import { grantsOf, HOUSEKEEPER_GRANTS, HOUSEKEEPER_GRANT_LABELS, type HousekeeperGrant } from '../../shared/housekeeperRooms';
 
 const MAID_SAVE_ERRORS: Record<string, string> = {
   phone_in_use: 'เบอร์นี้เป็นบัญชีแม่บ้านคนอื่นในสาขานี้ หรือเป็นของเจ้าของหอรายอื่นอยู่แล้ว (แม่บ้านคนเดียวกันใช้เบอร์เดิมได้ในทุกสาขาของคุณ)',
@@ -156,7 +157,24 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
     addHousekeeper,
     updateHousekeeper,
     deleteHousekeeper,
+    setHousekeeperPermissions,
   } = useHousekeepers(uid, buildingId);
+  // only the owner decides what a housekeeper may do with rooms (the server checks this too)
+  const isOwnerViewing = auth.currentUser?.uid === uid;
+  const [grantSaving, setGrantSaving] = useState<string | null>(null);
+  const toggleGrant = async (m: Housekeeper, grant: HousekeeperGrant) => {
+    const now = grantsOf(m);
+    const next = now.includes(grant) ? now.filter(g => g !== grant) : [...now, grant];
+    setGrantSaving(`${m.id}:${grant}`);
+    try {
+      await setHousekeeperPermissions(m.id, next);
+      toast.success(next.includes(grant) ? `เปิดสิทธิ์ "${HOUSEKEEPER_GRANT_LABELS[grant]}" ให้ ${m.name} แล้ว` : `ปิดสิทธิ์ "${HOUSEKEEPER_GRANT_LABELS[grant]}" ของ ${m.name} แล้ว`);
+    } catch (err) {
+      toast.error(err instanceof ApiError && err.code === 'owner_only' ? 'เฉพาะเจ้าของหอเท่านั้นที่เปลี่ยนสิทธิ์นี้ได้' : 'บันทึกสิทธิ์ไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setGrantSaving(null);
+    }
+  };
 
   const [activeTab, setActiveTab] = useState<'requests' | 'housekeepers'>('requests');
   const [filterStatus, setFilterStatus] = useState<string>('all');
@@ -740,7 +758,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
             <div style={{ fontSize: '0.85rem', color: '#08589F', lineHeight: 1.4 }}>
               <strong>ระบบเข้าสู่ระบบของแม่บ้าน (Housekeeper Login):</strong>
               <div style={{ marginTop: '0.25rem', color: '#102A43' }}>
-                เจ้าของหอสามารถบันทึกแม่บ้าน พร้อมตั้งเบอร์โทรศัพท์และรหัสผ่าน (Passcode) แล้วส่งมอบให้แม่บ้านใช้ Login ได้ที่หน้าแรก โดยแม่บ้านจะเห็นเฉพาะ <strong>งานแม่บ้าน</strong> และ <strong>จดมิเตอร์น้ำไฟ</strong> เท่านั้น
+                เจ้าของหอสามารถบันทึกแม่บ้าน พร้อมตั้งเบอร์โทรศัพท์และรหัสผ่าน (Passcode) แล้วส่งมอบให้แม่บ้านใช้ Login ได้ที่หน้าแรก โดยแม่บ้านจะเห็นเฉพาะ <strong>งานแม่บ้าน</strong> และ <strong>จดมิเตอร์น้ำไฟ</strong> ถ้าอยากให้แม่บ้านเพิ่มหรือแก้ไข{unitName}เองได้ ให้เปิดสวิตช์ในการ์ดของแม่บ้านคนนั้น ทุกการแก้จะบันทึกไว้ในประวัติการใช้งาน
               </div>
             </div>
           </div>
@@ -816,6 +834,30 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                             <span>รหัส: <strong>ตั้งไว้แล้ว</strong></span>
                           )}
                         </div>
+                      </div>
+
+                      {/* Room rights: off until the owner switches them on, one housekeeper at a time */}
+                      <div style={{ border: '1px solid #DCE5EF', borderRadius: 8, padding: '0.625rem 0.75rem', marginBottom: '0.75rem' }}>
+                        <div style={{ fontSize: '0.75rem', color: 'var(--color-gray-500)', marginBottom: '0.4rem' }}>
+                          สิทธิ์จัดการ{unitName}{isOwnerViewing ? '' : ' (เฉพาะเจ้าของหอเปลี่ยนได้)'}
+                        </div>
+                        {HOUSEKEEPER_GRANTS.map(g => {
+                          const on = grantsOf(m).includes(g);
+                          const busy = grantSaving === `${m.id}:${g}`;
+                          return (
+                            <label key={g} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', padding: '0.3rem 0', fontSize: '0.85rem', color: '#29435E', cursor: isOwnerViewing ? 'pointer' : 'default' }}>
+                              <span>{g === 'room.create' ? `เพิ่ม${unitName}ได้` : `แก้ไขข้อมูล${unitName}ได้`}</span>
+                              <input
+                                type="checkbox"
+                                role="switch"
+                                checked={on}
+                                disabled={!isOwnerViewing || busy}
+                                onChange={() => { void toggleGrant(m, g); }}
+                                style={{ width: 20, height: 20, accentColor: '#15803D' }}
+                              />
+                            </label>
+                          );
+                        })}
                       </div>
                     </div>
 

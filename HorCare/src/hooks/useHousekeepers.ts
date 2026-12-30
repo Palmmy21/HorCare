@@ -4,6 +4,7 @@ import { signInWithCustomToken, signOut } from 'firebase/auth';
 import { auth, db } from '../firebase/config';
 import { apiPost } from '../utils/api';
 import type { Housekeeper, HousekeeperSession } from '../types';
+import type { HousekeeperGrant } from '../shared/housekeeperRooms';
 
 /**
  * Housekeeper accounts of one building. Reading is straight from Firestore (the records hold no passcode);
@@ -90,12 +91,18 @@ export function useHousekeepers(
     await call({ action: 'delete', maid_id: maidId });
   }, [call]);
 
+  /** Owner only: what this housekeeper may do with rooms (add rooms, edit rooms). Audited by the server. */
+  const setHousekeeperPermissions = useCallback(async (maidId: string, permissions: HousekeeperGrant[]) => {
+    await call({ action: 'set_permissions', maid_id: maidId, permissions });
+  }, [call]);
+
   return {
     housekeepers,
     loading,
     addHousekeeper,
     updateHousekeeper,
     deleteHousekeeper,
+    setHousekeeperPermissions,
   };
 }
 

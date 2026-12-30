@@ -16,6 +16,10 @@
  *   upsert   { building_id, maid_id?, name, phone, passcode?, notes?, is_active }
  *   delete   { building_id, maid_id }
  *   migrate  { building_id }  – strips passcodes stored in plain text by older versions; those accounts must be given a new one
+ * Owner only:
+ *   set_permissions { building_id, maid_id, permissions: ('room.create' | 'room.update')[] }
+ *            what this housekeeper may do with rooms (src/shared/housekeeperRooms.ts); audited with before and after.
+ *            Read from the record on every call of /api/housekeeper-rooms, so a change takes effect at once.
  */
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
@@ -24,6 +28,7 @@ import { admin, db } from './_firebase.js';
 import { authorize, buildingExists } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { rateLimit, rateLimitBy } from './_abuse-guard.js';
+import { grantsOf, HOUSEKEEPER_GRANTS, isHousekeeperGrant } from '../src/shared/housekeeperRooms.js';
 
 export const config = { maxDuration: 15 };
 
@@ -102,13 +107,14 @@ interface Body {
     notes?: unknown;
     is_active?: unknown;
     place?: unknown;
+    permissions?: unknown;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
     const body = (req.body ?? {}) as Body;
     if (body.action === 'login') return login(req, res, body);
-    if (body.action === 'upsert' || body.action === 'delete' || body.action === 'migrate') return manage(req, res, body);
+    if (body.action === 'upsert' || body.action === 'delete' || body.action === 'migrate' || body.action === 'set_permissions') return manage(req, res, body);
     res.status(400).json({ error: 'unknown_action' });
 }
 
@@ -215,6 +221,31 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
     }
 
     const maidId = typeof body.maid_id === 'string' && body.maid_id ? body.maid_id : null;
+
+    if (body.action === 'set_permissions') {
+        // giving a housekeeper rights over rooms is the owner's decision alone, not staff's
+        if (!ctx.isOwner) { res.status(403).json({ error: 'owner_only' }); return; }
+        if (!maidId || maidId.includes('/') || !Array.isArray(body.permissions) || !body.permissions.every(isHousekeeperGrant)) {
+            res.status(400).json({ error: 'invalid_input' });
+            return;
+        }
+        const ref = db.doc(maidPath(owner, buildingId, maidId));
+        const snap = await ref.get();
+        if (!snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
+        const m = snap.data() as { name?: string; permissions?: unknown };
+        const before = grantsOf(m);
+        const after = HOUSEKEEPER_GRANTS.filter(g => (body.permissions as string[]).includes(g)); // known order, no repeats
+        if (before.length !== after.length || before.some(g => !after.includes(g))) {
+            await ref.update({ permissions: after, updated_at: nowIso });
+            await writeAudit({
+                ownerUid: owner, propertyId: buildingId, userId: ctx.uid, userName: ctx.displayName, role: ctx.role,
+                action: 'UPDATE', resourceType: 'housekeeper', resourceId: maidId, resourceLabel: m.name ?? maidId,
+                before: { permissions: before }, after: { permissions: after }, note: 'สิทธิ์ห้องของแม่บ้าน', req,
+            });
+        }
+        res.status(200).json({ ok: true, permissions: after });
+        return;
+    }
 
     if (body.action === 'delete') {
         if (!maidId) { res.status(400).json({ error: 'invalid_input' }); return; }

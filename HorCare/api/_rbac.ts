@@ -5,6 +5,7 @@ import {
     isRole, permissionsForRole,
     type MemberDoc, type Permission, type Role,
 } from '../src/shared/permissions.js';
+import { grantsOf, type HousekeeperGrant } from '../src/shared/housekeeperRooms.js';
 
 export interface AuthContext {
     uid: string;
@@ -116,3 +117,73 @@ export async function buildingExists(ownerUid: string, buildingId: string): Prom
     const snap = await db.doc(`users/${ownerUid}/buildings/${buildingId}`).get();
     return snap.exists;
 }
+
+// ── Housekeepers (แม่บ้าน) ────────────────────────────────────────────────────
+
+export interface HousekeeperContext {
+    uid: string;
+    ownerUid: string;
+    buildingId: string;
+    maidId: string;
+    /** "ป้าแดง (แม่บ้าน)" — how the audit log names her */
+    displayName: string;
+    /** what the owner allowed this housekeeper to do with rooms (src/shared/housekeeperRooms.ts) */
+    grants: HousekeeperGrant[];
+}
+
+/**
+ * A housekeeper's custom token (api/_housekeepers.ts) counts only for its own building, while the housekeeper record
+ * is active and its session_version still matches the token — the same test as firestore.rules isHousekeeper.
+ * Returns null for anything else (not a housekeeper token, another building, a switched-off or re-keyed account).
+ */
+export async function liveHousekeeper(
+    decoded: admin.auth.DecodedIdToken, ownerUid: string, buildingId: string,
+): Promise<HousekeeperContext | null> {
+    if (typeof decoded.hk_maid !== 'string' || !decoded.hk_maid) return null;
+    if (decoded.hk_owner !== ownerUid || decoded.hk_building !== buildingId) return null;
+    const maid = (await db.doc(`users/${ownerUid}/buildings/${buildingId}/housekeepers/${decoded.hk_maid}`).get()).data() as
+        { name?: string; is_active?: boolean; session_version?: number; permissions?: unknown } | undefined;
+    if (!maid || maid.is_active === false || (maid.session_version ?? 0) !== (decoded.hk_ver ?? -1)) return null;
+    return {
+        uid: decoded.uid, ownerUid, buildingId, maidId: decoded.hk_maid,
+        displayName: maid.name ? `${maid.name} (แม่บ้าน)` : 'แม่บ้าน',
+        grants: grantsOf(maid),
+    };
+}
+
+/**
+ * Gate for routes a housekeeper calls: a live housekeeper session for this building whose record carries `grant`.
+ * The grant is read from the record on every call, so the owner switching it off takes effect at once.
+ * On failure it has already written the response and returns null.
+ */
+export async function authorizeHousekeeper(
+    req: VercelRequest,
+    res: VercelResponse,
+    opts: { ownerUid: unknown; buildingId: unknown; grant: HousekeeperGrant },
+): Promise<HousekeeperContext | null> {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) { res.status(401).json({ error: 'unauthenticated' }); return null; }
+    let decoded: admin.auth.DecodedIdToken;
+    try {
+        decoded = await admin.auth().verifyIdToken(header.slice('Bearer '.length));
+    } catch {
+        res.status(401).json({ error: 'unauthenticated' });
+        return null;
+    }
+    const ownerUid = typeof opts.ownerUid === 'string' ? opts.ownerUid : '';
+    const buildingId = typeof opts.buildingId === 'string' ? opts.buildingId : '';
+    if (!ownerUid || !buildingId || ownerUid.includes('/') || buildingId.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return null; }
+    const hk = await liveHousekeeper(decoded, ownerUid, buildingId);
+    if (!hk) { res.status(403).json({ error: 'forbidden' }); return null; }
+    if (!hk.grants.includes(opts.grant)) { res.status(403).json({ error: 'not_allowed_by_owner' }); return null; }
+    return hk;
+}
+
+/** Same as firestore.rules licenseActive: writes need a licence that has not run out. */
+export async function ownerLicenseActive(ownerUid: string): Promise<boolean> {
+    const u = (await db.doc(`users/${ownerUid}`).get()).data() as { license?: string; access_until?: number; status?: string } | undefined;
+    if (!u || u.status === 'banned') return false;
+    const until = u.access_until ?? 0;
+    return u.license === 'active' || until === 0 || until > Date.now();
+}
+

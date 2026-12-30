@@ -103,6 +103,42 @@ export async function createBuildingFor(
     return { building };
 }
 
+/**
+ * New rooms in one property, all or none: refused when a room number already exists there or repeats in the list,
+ * or when they would pass the owner's plan's room limit. `rooms` are already cleaned by the caller. Shared by the
+ * owner's and staff's room_create and by housekeepers adding a room (api/_housekeeper-rooms.ts), so all meet the
+ * same checks.
+ */
+export async function createRoomsFor(
+    ownerUid: string, buildingId: string, rooms: Record<string, unknown>[],
+): Promise<{ ids: string[] } | { error: string; status: number; body: Record<string, unknown> }> {
+    const col = db.collection(`users/${ownerUid}/buildings/${buildingId}/rooms`);
+    const existing = (await col.get()).docs.map(d => String(d.data().room_number ?? ''));
+    const duplicates = findDuplicates(rooms.map(r => String(r.room_number)), existing);
+    if (duplicates.length) return { error: 'duplicate_room_numbers', status: 409, body: { error: 'duplicate_room_numbers', duplicates } };
+
+    const license = await ownerLicense(ownerUid);
+    const max = maxRoomsFor(license);
+    if (existing.length + rooms.length > max) {
+        const left = Math.max(0, max - existing.length);
+        return {
+            error: 'room_limit', status: 402, body: {
+                error: 'room_limit', max, existing: existing.length, left,
+                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} ห้องต่อที่พัก (ตอนนี้มี ${existing.length} ห้อง${left ? ` เพิ่มได้อีก ${left} ห้อง` : ''}) อัปเกรดเป็น HorCare Pro เพื่อเพิ่มห้องได้ไม่จำกัด`,
+            },
+        };
+    }
+
+    const stem = newId('room');
+    const ids = rooms.map((_, i) => (rooms.length === 1 ? stem : `${stem}_${i}`));
+    for (let i = 0; i < rooms.length; i += 400) {
+        const batch = db.batch();
+        rooms.slice(i, i + 400).forEach((r, j) => batch.set(col.doc(ids[i + j]), { ...r, id: ids[i + j] }));
+        await batch.commit();
+    }
+    return { ids };
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'method_not_allowed' }); return; }
     const body = (req.body ?? {}) as { action?: unknown; owner_uid?: unknown; building_id?: unknown; rooms?: unknown; name?: unknown; config?: unknown };
@@ -117,30 +153,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const rooms = body.rooms.map(cleanRoom);
         if (rooms.some(r => r === null)) { res.status(400).json({ error: 'invalid_input' }); return; }
 
-        const col = db.collection(`users/${ctx.ownerUid}/buildings/${buildingId}/rooms`);
-        const existing = (await col.get()).docs.map(d => String(d.data().room_number ?? ''));
-        const duplicates = findDuplicates(rooms.map(r => String(r!.room_number)), existing);
-        if (duplicates.length) { res.status(409).json({ error: 'duplicate_room_numbers', duplicates }); return; }
-
-        const license = await ownerLicense(ctx.ownerUid);
-        const max = maxRoomsFor(license);
-        if (existing.length + rooms.length > max) {
-            const left = Math.max(0, max - existing.length);
-            res.status(402).json({
-                error: 'room_limit', max, existing: existing.length, left,
-                message: `แพ็กเกจ${planName(license)}มีได้สูงสุด ${limitText(max)} ห้องต่อที่พัก (ตอนนี้มี ${existing.length} ห้อง${left ? ` เพิ่มได้อีก ${left} ห้อง` : ''}) อัปเกรดเป็น HorCare Pro เพื่อเพิ่มห้องได้ไม่จำกัด`,
-            });
-            return;
-        }
-
-        const stem = newId('room');
-        const ids = rooms.map((_, i) => (rooms.length === 1 ? stem : `${stem}_${i}`));
-        for (let i = 0; i < rooms.length; i += 400) {
-            const batch = db.batch();
-            rooms.slice(i, i + 400).forEach((r, j) => batch.set(col.doc(ids[i + j]), { ...r, id: ids[i + j] }));
-            await batch.commit();
-        }
-        res.status(200).json({ created: ids.length, ids });
+        const made = await createRoomsFor(ctx.ownerUid, buildingId, rooms as Record<string, unknown>[]);
+        if ('error' in made) { res.status(made.status).json(made.body); return; }
+        res.status(200).json({ created: made.ids.length, ids: made.ids });
         return;
     }
 

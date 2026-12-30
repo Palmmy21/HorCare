@@ -1,4 +1,4 @@
-import type { DormConfig } from '../types';
+import type { DormConfig } from '../types/index.js';
 
 export interface WorkspaceTerms {
   // Unit (ห้อง / แผง / คูหา)
