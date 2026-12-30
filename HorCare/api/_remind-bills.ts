@@ -7,6 +7,8 @@ import { appBaseUrl } from './_notify.js';
 import type { BillLanguage, LateFeeConfig, MonthlyBill } from '../src/types/index.js';
 import { upsertLateFee } from './_late-fees.js';
 import { resolveDueDate, type DueRoom } from '../src/shared/billDue.js';
+import { enabledAutoBills, type AutoBillDoc } from './_auto-bill-settings.js';
+import { coversMonth, sentToday } from '../src/shared/autoBill.js';
 
 /**
  * ทวงบิลอัตโนมัติ (Vercel Cron — ดู vercel.json, รันทุกวัน 09:00 เวลาไทย)
@@ -21,6 +23,8 @@ import { resolveDueDate, type DueRoom } from '../src/shared/billDue.js';
  *
  * ข้ามบิลที่ payment_status เป็น 'paid' (จ่ายแล้ว) และ 'pending' (ส่งสลิปแล้ว
  * รอเจ้าของยืนยัน — ลูกหอทำหน้าที่ของเขาแล้ว ไม่ควรโดนทวง)
+ *
+ * สาขาที่เปิดส่งบิลอัตโนมัติ (_auto-send-bills.ts): ไม่ทวงบิลที่ผู้เช่ายังไม่เคยได้รับ และไม่ทวงในวันเดียวกับที่เพิ่งส่งบิล
  */
 
 const PUSH_CONCURRENCY = 8;
@@ -77,12 +81,19 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         let reminded = 0, skipped = 0, failed = 0, lateFeesCharged = 0;
 
+        // branches that send bills by themselves on a set day; unreadable = none, and reminders go on as before
+        const autoSend = new Map<string, AutoBillDoc>((await enabledAutoBills().catch(err => {
+            console.error('remind-bills: auto-send settings unavailable:', (err as Error).message);
+            return [] as AutoBillDoc[];
+        })).map(s => [`${s.owner_uid}/${s.building_id}`, s]));
+
         // LINE reminders are a paid-plan feature; late fees are charged on every plan
         const canSendLine = lineGate();
         for (const [key, bills] of byBuilding) {
             const [uid, bid] = key.split('/');
             const base = `users/${uid}/buildings/${bid}`;
             const lineAllowed = await canSendLine(uid);
+            const auto = autoSend.get(key);
 
             const [cfgSnap, roomsSnap, payAccount] = await Promise.all([
                 db.doc(`${base}/data/config`).get(),
@@ -123,6 +134,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
                 const lineUserId = lineAllowed ? lineByRoom.get(bill.room_id) : undefined;
                 if (!lineUserId) { skipped++; return; }
+
+                // on a set send day: nobody is chased for a bill they have not been sent, or were sent this morning
+                if (auto && coversMonth(auto, bill.month as string) && ((!bill.line_sent_at && !bill.is_notified) || sentToday(bill, todayKey))) { skipped++; return; }
 
                 const count = Number(bill.reminder_count) || 0;
                 if (count >= MAX_REMINDERS) { skipped++; return; }

@@ -1,21 +1,14 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { db, admin } from './_firebase.js';
-import { buildBillFlex, linePush, runPooled, roomLineToken } from './_line.js';
-import { invoicePay, loadPayAccount } from './_payment-qr.js';
-import { appBaseUrl } from './_notify.js';
-import { issuerFor } from '../src/shared/billIssuer.js';
-import { resolveDueDate } from '../src/shared/billDue.js';
-import { portalLinkFor } from './_portal-link.js';
+import { runPooled } from './_line.js';
+import { billPusher, claimBill, recordMiss } from './_bill-push.js';
 
 import { errorInfo } from '../src/shared/errorInfo.js';
-import type { MonthlyBill } from '../src/types/index.js';
 import { autoPostSafe } from './_ledger-auto.js';
 import { authorize } from './_rbac.js';
 import { requireLinePlan } from './_plan-gate.js';
 import { SEND_BILLS_PERMISSION } from '../src/shared/permissions.js';
 import { needsSending } from '../src/shared/billSendStatus.js';
-
-import { missPatch, sentPatch } from './_bill-send-mark.js';
 
 async function fcmPushToOwner(uid: string, title: string, body: string) {
     try {
@@ -75,7 +68,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const { building_id } = bodyData;
         // bill_id: send that one room's bill (again, if it was sent before) instead of the whole month
         const billId = typeof bodyData.bill_id === 'string' && bodyData.bill_id ? bodyData.bill_id : null;
-        let month = bodyData.month;
+        const month = bodyData.month;
 
         if (!building_id || (!month && !billId)) {
             res.status(400).json({ error: 'Missing building_id or month' });
@@ -84,33 +77,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
         const configSnap = await db.doc(`users/${uid}/buildings/${building_id}/data/config`).get();
         const cfg = configSnap.data() ?? {};
-        const dormName       = cfg.bill_customization?.dorm_name || 'หอพัก';
-        const dueDay         = cfg.bill_customization?.due_day || 5;
-        const payAccount = await loadPayAccount(uid, building_id);
-        let appUrl = (process.env.APP_URL ?? '').replace(/\/$/, '');
-        if (appUrl && !appUrl.startsWith('http')) appUrl = `https://${appUrl}`;
-
-        /** Push one bill to the LINE of its room and mark it as sent. Throws when LINE refuses it. */
-        const pushBill = async (ref: FirebaseFirestore.DocumentReference, bill: FirebaseFirestore.DocumentData, roomData: FirebaseFirestore.DocumentData | undefined) => {
-            const portalUrl = appUrl
-                ? `${appUrl}/?p=${encodeURIComponent(await portalLinkFor({ ownerUid: uid, buildingId: building_id, roomId: bill.room_id }))}`
-                : undefined;
-            const roomLang = roomData?.language || cfg.bill_customization?.default_language || 'th';
-            const bilingual = !!cfg.bill_customization?.bilingual_mode;
-            const secLang = cfg.bill_customization?.secondary_language || 'en';
-            const pay = invoicePay(payAccount, bill.total_bill as number, appUrl || appBaseUrl());
-            // a branch with several places: the bill carries the name of the unit's own (src/shared/billIssuer.ts)
-            const placeName = issuerFor(cfg.bill_customization, roomData?.building_name).name || dormName;
-            const messages: object[] = [buildBillFlex(bill as MonthlyBill, placeName, dueDay, String(bill.month ?? month), { portalUrl, lang: roomLang, bilingual, secLang, pay, dueDate: resolveDueDate(bill, cfg.bill_customization, roomData) })];
-            const token = await roomLineToken(roomData); // the OA this room linked through
-            // linePush quietly does nothing without a token: that must not read as "sent"
-            if (!token) throw new Error('ยังไม่ได้ตั้งค่า LINE OA ของห้องนี้');
-            await linePush(roomData?.line_user_id as string, messages, token);
-            await ref.update(sentPatch(bill.total_bill));
-        };
-        /** Record what happened when a bill could not go out, so the billing screen can show it (src/shared/billSendStatus.ts). */
-        const recordMiss = (ref: FirebaseFirestore.DocumentReference, status: 'failed' | 'not_linked', error?: string) =>
-            ref.update(missPatch(status, error)).catch(e => console.error('sendLineBills: could not record the miss', errorInfo(e).message));
+        const pushBill = await billPusher(uid, building_id, cfg);
 
         if (billId) {
             const billDoc = await db.doc(`users/${uid}/buildings/${building_id}/bills/${billId}`).get();
@@ -119,7 +86,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 res.status(404).json({ error: 'ไม่พบบิลที่บันทึกแล้วของห้องนี้' });
                 return;
             }
-            month = bill.month;
             const roomSnap = await db.doc(`users/${uid}/buildings/${building_id}/rooms/${bill.room_id}`).get();
             const roomData = roomSnap.data();
             const lineUserId = roomData?.line_user_id as string | undefined;
@@ -128,8 +94,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 res.status(200).json({ data: { sent: 0, skipped: 1, failed: 0, reason: 'not_linked', results: [`⏭ ห้อง ${bill.room_number} (ยังไม่ลงทะเบียน LINE)`] } });
                 return;
             }
+            const claim = await claimBill(billDoc.ref, () => true);
+            if ('skip' in claim) {
+                res.status(409).json({ error: 'sending', message: `กำลังส่งบิลห้อง ${bill.room_number} อยู่ รอสักครู่แล้วดูสถานะอีกครั้ง` });
+                return;
+            }
             try {
-                await pushBill(billDoc.ref, bill, roomData);
+                await pushBill(billDoc.ref, claim.bill, roomData);
             } catch (errRaw) {
                 console.error('Send one bill error:', errRaw);
                 await recordMiss(billDoc.ref, 'failed', errorInfo(errRaw).message);
@@ -181,8 +152,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
                 return;
             }
 
+            // sent by someone else since the list was read (another press, the send-day cron): leave it
+            const claim = await claimBill(billDoc.ref, b => !onlyUnsent || needsSending(b));
+            if ('skip' in claim) { results.push(`⏳ ห้อง ${bill.room_number} (กำลังส่งหรือส่งไปแล้ว)`); return; }
+
             try {
-                await pushBill(billDoc.ref, bill, roomData);
+                await pushBill(billDoc.ref, claim.bill, roomData);
                 sent++;
                 results.push(`✅ ห้อง ${bill.room_number}`);
             } catch (errRaw) {

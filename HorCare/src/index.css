@@ -6983,3 +6983,30 @@ html.dark .pt-option.is-on .pt-check { color: var(--color-white); }
 @media (max-width: 640px) {
   .send-status-head .btn { width: 100%; justify-content: center; }
 }
+
+/* ── Bills that go out by themselves (Summary → ส่งบิลอัตโนมัติ; src/components/Summary/AutoBillCard.tsx) ── */
+.auto-bill.is-on { border-left: 4px solid var(--color-primary, #0A6CC2); }
+.auto-bill-head { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: center; justify-content: space-between; }
+.auto-bill-head h3 { display: flex; align-items: center; gap: 0.5rem; }
+.auto-bill-sub { margin: 0.25rem 0 0; font-size: 0.875rem; color: var(--color-gray-600, #4B5563); }
+.auto-bill-form { display: flex; flex-direction: column; gap: 1rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid var(--color-gray-200, #E5E7EB); }
+.auto-bill-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 0.75rem; }
+.auto-bill-row strong { display: block; font-size: 0.95rem; }
+.auto-bill-row .toggle-switch { border: 0; padding: 0; margin: 11px 0; }
+.auto-bill-row .toggle-switch::before { content: ''; position: absolute; inset: -11px -4px; }
+.auto-bill-row .toggle-switch:focus-visible { outline: 2px solid var(--color-primary, #0A6CC2); outline-offset: 2px; }
+.auto-bill-form .form-select, .auto-bill-form select { min-height: 44px; max-width: 100%; }
+.auto-bill-months { display: flex; flex-wrap: wrap; gap: 0.5rem; border: 0; padding: 0; margin: 0; }
+.auto-bill-months legend { padding: 0; margin-bottom: 0.35rem; }
+.auto-bill-months label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; padding: 0.4rem 0.9rem; border: 1px solid var(--color-gray-200, #E5E7EB); border-radius: 10px; cursor: pointer; font-size: 0.9rem; }
+.auto-bill-months label.is-on { border-color: var(--color-primary, #0A6CC2); font-weight: 600; }
+.auto-bill-next { padding: 0.75rem 0.9rem; border-radius: 10px; background: var(--color-gray-50, #F9FAFB); border: 1px solid var(--color-gray-200, #E5E7EB); font-size: 0.875rem; line-height: 1.6; }
+.auto-bill-next p { margin: 0; }
+.auto-bill-warn { margin: 0; font-size: 0.85rem; color: #9A3412; }
+html.dark .auto-bill-warn { color: #FDBA74; }
+.auto-bill-last { margin-top: 0.75rem; font-size: 0.82rem; line-height: 1.6; color: var(--color-gray-600, #4B5563); }
+.auto-bill-last ul { margin: 0.2rem 0 0; padding-left: 1.1rem; }
+@media (max-width: 640px) {
+  .auto-bill-head .btn, .auto-bill-form > .btn { width: 100%; justify-content: center; min-height: 44px; }
+  .auto-bill-months label { flex: 1 1 100%; }
+}

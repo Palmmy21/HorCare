@@ -1755,6 +1755,7 @@ function App() {
             onCreateRentBills={collectionStyle === 'monthly' && (staffPermissions === null || staffPermissions.includes('meter.record')) ? createRentBills : undefined}
             unitName={terms.unitName}
             occupancyAccess={{ leasing: canOpenView('leasing', staffPermissions), tenants: canOpenView('tenants', staffPermissions) }}
+            canSetAutoBills={staffPermissions === null && !maidSession && collectionStyle === 'monthly'}
           />
         )}
 

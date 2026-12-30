@@ -47,6 +47,8 @@ export interface AlertInput {
      * like a tenant asking for help. Same people as the app alert (role, property, their own switch), nobody else.
      */
     line?: boolean;
+    /** What the link in the LINE copy says; 'เปิดตอบ' when it is something to answer (the default). */
+    lineLabel?: string;
 }
 
 /** The accounts that may be told about this kind of thing at this property: the owner, then eligible members. */
@@ -166,7 +168,7 @@ async function pushToLinkedAdmins(input: AlertInput, told: string[]): Promise<nu
     let sent = 0;
     await Promise.all(links.map(async d => {
         try {
-            await linePush(d.id, [{ type: 'text', text: `${input.title}\n${input.body}\n\nเปิดตอบ: ${url}`.slice(0, 4900) }], token);
+            await linePush(d.id, [{ type: 'text', text: `${input.title}\n${input.body}\n\n${input.lineLabel ?? 'เปิดตอบ'}: ${url}`.slice(0, 4900) }], token);
             sent++;
         } catch (err) {
             console.error('[alerts] LINE admin push failed:', (err as Error).message);

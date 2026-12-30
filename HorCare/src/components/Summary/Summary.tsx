@@ -28,6 +28,7 @@ import { adjustmentsTotal } from '../../shared/billAdjustments';
 import type { BillAdjustment } from '../../types';
 import type { InvoiceHeader } from '../../shared/invoiceTemplate';
 import MonthlyReport from './MonthlyReport';
+import AutoBillCard from './AutoBillCard';
 import BillSendStatusPanel, { SendStateBadge, type SendFilter } from './BillSendStatus';
 import { billSendState, billingWayOf, lastTryFailed, MISSING_STATES, NO_BILL_HINT, summarizeSendStates, type BillSendState } from '../../shared/billSendStatus';
 import { unitHasMeters } from '../../shared/unitCategory';
@@ -65,6 +66,8 @@ interface SummaryProps {
     unitName?: string;
     /** What this account may read to tell an empty room (no bill needed) from one still waiting; off = no room counts as empty. */
     occupancyAccess?: { leasing: boolean; tenants: boolean };
+    /** The owner: may set the day bills go out by themselves. */
+    canSetAutoBills?: boolean;
 }
 
 export default function Summary({
@@ -86,6 +89,7 @@ export default function Summary({
     onCreateRentBills,
     unitName = 'ห้อง',
     occupancyAccess = { leasing: false, tenants: false },
+    canSetAutoBills = false,
 }: SummaryProps) {
     const [editingBillId, setEditingBillId] = useState<string | null>(null);
     const [editFocusHeader, setEditFocusHeader] = useState(false);
@@ -523,6 +527,11 @@ export default function Summary({
                     sending={lineStatus === 'sending'}
                     lineLocked={!canSendLine}
                 />
+            )}
+
+            {canSetAutoBills && uid && buildingId && config.dorm_code && (
+                <AutoBillCard key={buildingId} ownerUid={uid} buildingId={buildingId} due={billCustomization}
+                    canSendLine={canSendLine} onLocked={() => setShowLineUpgradeModal(true)} />
             )}
 
             {/* Summary Table */}
