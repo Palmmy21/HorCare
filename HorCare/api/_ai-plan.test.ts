@@ -39,6 +39,7 @@ beforeEach(() => {
     seed(`users/${OWNER}/buildings/${BLD}`, { id: BLD });
     member('meter-staff', 'property_manager');
     member('tech', 'technician');
+    member('no-meters', 'front_desk');
     addAuthUser('stranger', 's@x.com', 'S');
     seed('users/stranger', { uid: 'stranger', license: 'monthly_business' });
 });
@@ -51,7 +52,7 @@ describe('/api/read-meter', () => {
     });
 
     it('the owner on the free plan, someone without meter rights, and an outsider on a paid plan are refused before the AI', async () => {
-        expect((await meter('tech')).statusCode).toBe(403);
+        expect((await meter('no-meters')).statusCode).toBe(403);
         expect((await meter('stranger')).statusCode).toBe(403);
         seed(`users/${OWNER}`, { uid: OWNER, license: 'free' });
         expect((await meter(OWNER)).statusCode).toBe(403);

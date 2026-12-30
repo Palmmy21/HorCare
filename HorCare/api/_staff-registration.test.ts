@@ -146,6 +146,15 @@ describe('approval', () => {
         expect(listPaths(`users/${OWNER}/audit_logs/`).length).toBeGreaterThan(0);
     });
 
+    it('the admin may give a new person another label than the one they answered', async () => {
+        await register();
+        const [p] = await pending();
+        expect((await call('desk', { action: 'approve', registration_id: p.id, role: 'boss' })).statusCode).toBe(400);
+        const r = await call('desk', { action: 'approve', registration_id: p.id, role: 'housekeeping' });
+        expect(read(`${B}/staff/${r.body.staff_id}`)).toMatchObject({ role: 'housekeeping', line_user_id: LINE_A });
+        expect(pushed[0].messages[0].text).toContain('(แม่บ้าน)');
+    });
+
     it('suggests an existing staff record with the same phone, and can link to it instead of duplicating', async () => {
         seed(`${B}/staff/s1`, { id: 's1', name: 'ช่างสมชาย', phone: '081-234-5678', role: 'technician', active: true, line_user_id: null, linked_at: null, created_at: 'x' });
         await register();

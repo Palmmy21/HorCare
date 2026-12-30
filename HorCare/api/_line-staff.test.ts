@@ -168,7 +168,7 @@ describe('/api/line-staff-webhook', () => {
         await run(signedReq(textEvent('ช่วยเหลือ')));
         expect(reply().text).toContain('Somsak');
         expect(reply().text).not.toContain('HCR-');
-        expect(reply().quickReply!.items.map(i => i.action.text)).toEqual(['งานของฉัน', 'ส่งงาน']);
+        expect(reply().quickReply!.items.map(i => i.action.text)).toEqual(['งานของฉัน', 'ส่งงาน', 'จดมิเตอร์']);
         fetchMock.mockClear();
         await run(signedReq(textEvent('hello'))); // anything the bot does not know
         expect(reply().text).toContain('Somsak');
