@@ -5,7 +5,7 @@
 // exists, their LINE is linked, and job notifications start arriving in the same chat.
 // The conversation rules are pure so they can be tested without LINE; the server only stores the state and replies.
 import { cleanPhone } from './leasing.js';
-import type { StaffRole } from './workOrders.js';
+import { STAFF_ROLE_LABELS_TH, type StaffRole } from './workOrders.js';
 
 export const REG_CODE_RE = /^HCR-[A-HJ-NP-Z2-9]{8}$/;
 export const isRegCode = (t: string) => REG_CODE_RE.test(t.trim().toUpperCase());
@@ -68,7 +68,7 @@ export function cleanPersonName(text: string): string | null {
 export const CANCEL_WORDS = ['ยกเลิก', 'cancel', 'ออก'];
 export const isCancel = (t: string) => CANCEL_WORDS.includes(t.trim().toLowerCase());
 
-export const ROLE_TH: Record<StaffRole, string> = { technician: 'ช่าง', housekeeping: 'แม่บ้าน' };
+export const ROLE_TH = STAFF_ROLE_LABELS_TH;
 
 export type BotReply =
   | { kind: 'ask_role' }

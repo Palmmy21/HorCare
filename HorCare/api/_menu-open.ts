@@ -14,7 +14,7 @@ import { issuePosSession, posBindingOf, posClosedToday, posDaySummaries } from '
 import { getTenantLink } from './_line-inbox.js';
 import { latestAnnouncementsText } from './_announcements.js';
 import {
-    ADMIN_ONLY, METER_HOUSEKEEPING_ONLY, NOT_LINKED, REGISTER_HELP, type StaffCommand, type StaffMenu,
+    ADMIN_ONLY, NOT_LINKED, REGISTER_HELP, type StaffCommand, type StaffMenu,
 } from '../src/shared/staffBot.js';
 import { POS_HELP, POS_NOT_LINKED, formatPosDay } from '../src/shared/posCare.js';
 import { notRegisteredText } from '../src/shared/tenantBot.js';
@@ -32,7 +32,6 @@ export type PageCommand = Exclude<StaffCommand, 'help' | 'guide' | 'register'>;
 /** The answer to a team-OA button, by who is asking. */
 export async function staffAnswer(cmd: PageCommand, lineUserId: string, who: LineIdentity): Promise<StaffAnswer> {
     const app = appBaseUrl();
-    const isHousekeeper = who.staff.some(s => s.staff.role === 'housekeeping');
     const say = (text: string, withMenu = true): StaffAnswer => ({ kind: 'say', text, menu: withMenu ? who.menu : null });
 
     if (cmd === 'all_jobs' || cmd === 'team') {
@@ -45,8 +44,7 @@ export async function staffAnswer(cmd: PageCommand, lineUserId: string, who: Lin
     if (cmd === 'meter') {
         if (who.admin) return { kind: 'card', title: '🔢 จดมิเตอร์', body: 'เปิดหน้าจดมิเตอร์น้ำ-ไฟในแอป HorCare', label: 'เปิดหน้าจดมิเตอร์', url: `${app}/?view=recording` };
         if (who.staff.length === 0) return say(NOT_LINKED);
-        if (!isHousekeeper) return say(METER_HOUSEKEEPING_ONLY);
-        // the staff portal signs the housekeeper in, and asks which place first when they work at more than one
+        // the staff portal signs the person in, and asks which place first when they work at more than one
         const url = await issuePortalLink(lineUserId);
         return url
             ? { kind: 'card', title: '🔢 จดมิเตอร์', body: 'กดปุ่มด้านล่าง เลือกห้อง แล้วพิมพ์เลขมิเตอร์หรือถ่ายรูปมิเตอร์', label: 'เปิดหน้าจดมิเตอร์', url: `${url}&go=meter` }

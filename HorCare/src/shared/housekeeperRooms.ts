@@ -1,8 +1,10 @@
 /**
  * What a housekeeper (แม่บ้าน) may do to rooms, when the dorm owner allows it.
  *
- * Housekeepers have no staff role. The owner switches these on one housekeeper at a time (stored on the housekeeper
- * record as `permissions`, written only by /api/housekeepers `set_permissions`, owner only). They reuse the staff
+ * "Housekeeper" here is anyone who signs in with a `housekeepers` account: the property's team, labelled แม่บ้าน or ช่าง
+ * (accountRole). The label gives no rights over rooms; these switches do. The owner switches them on for one person at
+ * a time (stored on the account as `permissions`, written only by /api/housekeepers `set_permissions`, owner only). They
+ * reuse the staff
  * permission keys so there is one vocabulary for "may add rooms" and "may edit rooms":
  *
  *   room.create  — add a room to her branch (within the plan's room limit, like the owner)
@@ -17,6 +19,7 @@
  * To let housekeepers change another field, add it to HOUSEKEEPER_ROOM_FIELDS (and its label); nothing else changes.
  */
 import type { Permission } from './permissions.js';
+import { isStaffRole, type StaffRole } from './workOrders.js';
 
 export const HOUSEKEEPER_GRANTS = ['room.create', 'room.edit', 'rates.update'] as const satisfies readonly Permission[];
 export type HousekeeperGrant = (typeof HOUSEKEEPER_GRANTS)[number];
@@ -50,6 +53,14 @@ const MAX_METER = 100_000_000;
 
 export function isHousekeeperGrant(v: unknown): v is HousekeeperGrant {
     return typeof v === 'string' && (HOUSEKEEPER_GRANTS as readonly string[]).includes(v);
+}
+
+/**
+ * The label on a sign-in account (`housekeepers` record): the same ช่าง / แม่บ้าน as on the person's staff record. Accounts made
+ * before the two became one team have none, and are housekeepers.
+ */
+export function accountRole(account: { role?: unknown } | null | undefined): StaffRole {
+    return isStaffRole(account?.role) ? account.role : 'housekeeping';
 }
 
 /** The grants stored on a housekeeper record, ignoring anything that is not a known grant. */

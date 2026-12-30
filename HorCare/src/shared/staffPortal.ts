@@ -9,6 +9,9 @@ export const CLOSED_CLEANING = ['completed', 'done', 'cancelled'];
 export const PORTAL_KEYWORDS = ['งานของฉัน', 'งาน', 'portal', 'my jobs', 'myjobs'];
 export const isPortalRequest = (text: string): boolean => PORTAL_KEYWORDS.includes(text.trim().toLowerCase());
 
+/** The staff portal page for a token: the list of jobs, the next job, or the meter page (after choosing the property). */
+export const staffPortalUrl = (token: string, go?: 'next' | 'meter'): string => `/?sp=${encodeURIComponent(token)}${go ? `&go=${go}` : ''}`;
+
 /** Phone numbers compared by their last 9 digits, so 081-234-5678, 0812345678 and +66812345678 match. */
 export function phoneKey(phone: string): string {
     return phone.replace(/\D/g, '').slice(-9);
@@ -40,16 +43,21 @@ export interface PortalCleaningJob {
     unassigned?: boolean;
 }
 
+/** A cleaning job this person finished lately, for looking back. */
+export interface PortalDoneJob { key: string; dorm_name: string; room_number: string; completed_at: string }
+
 export interface PortalOverview {
     name: string;
     /** the jobs this person holds across their properties */
     roles: StaffRole[];
-    /** a housekeeper with a phone number on file: may open the meter page */
+    /** may open the meter page: everyone on a property's team, whatever their label */
     can_meter: boolean;
     /** how many staff records (properties) this LINE account is linked to */
     properties: number;
     work: PortalWorkJob[];
     cleaning: PortalCleaningJob[];
+    /** the latest finished cleaning jobs, newest first */
+    done: PortalDoneJob[];
 }
 
 const PRIORITY_RANK: Record<Priority, number> = { urgent: 0, high: 1, normal: 2, low: 3 };

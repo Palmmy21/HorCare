@@ -13,12 +13,14 @@ import { db } from './_firebase.js';
 import { authorize, buildingExists } from './_rbac.js';
 import { writeAudit } from './_audit.js';
 import { appBaseUrl, notify, type NotifyResult } from './_notify.js';
-import { endLineHousekeeping, parseJobKey, resolvePortalToken } from './_staff-portal.js';
+import { endTeamSessions, parseJobKey, resolvePortalToken } from './_staff-portal.js';
 import { syncStaffMenu } from './_staff-menu.js';
+import { setTeamLabel } from './_team-label.js';
+import { placeNameOf } from './_place-name.js';
 import { raiseAlert } from './_alerts.js';
 import {
-    MAX_WORK_IMAGES, WORK_STATUS_LABELS_TH, WORK_TYPE_LABELS_TH, canTransition, isPriority, isWorkType,
-    type StaffRole, type StaffWorkView, type WorkImageKind, type WorkOrder, type WorkStaff, type WorkStatus,
+    MAX_WORK_IMAGES, WORK_STATUS_LABELS_TH, WORK_TYPE_LABELS_TH, canTransition, isPriority, isStaffRole, isWorkType,
+    type StaffWorkView, type WorkImageKind, type WorkOrder, type WorkStaff, type WorkStatus,
 } from '../src/shared/workOrders.js';
 
 export const config = { maxDuration: 20 };
@@ -211,13 +213,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const name = text(body.name, 80);
         const phone = text(body.phone, 20);
         const specialty = text(body.specialty, 40);
-        if (!name || phone === undefined || specialty === undefined || (body.role !== 'technician' && body.role !== 'housekeeping')) {
+        if (!name || phone === undefined || specialty === undefined || !isStaffRole(body.role)) {
             res.status(400).json({ error: 'invalid_input' });
             return;
         }
         const id = randomUUID();
         const staff: WorkStaff = {
-            id, name, phone, role: body.role as StaffRole, active: true, ...(specialty ? { specialty } : {}),
+            id, name, phone, role: body.role, active: true, ...(specialty ? { specialty } : {}),
             line_user_id: null, linked_at: null, created_at: new Date().toISOString(),
         };
         await db.doc(`${b}/staff/${id}`).set(staff);
@@ -231,7 +233,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const ref = db.doc(`${b}/staff/${body.staff_id}`);
         const snap = await ref.get();
         if (!snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
-        const staff = snap.data() as WorkStaff;
+        const staff: WorkStaff = { ...(snap.data() as WorkStaff), id: snap.id };
 
         if (action === 'staff_update_info') {
             const updates: Partial<WorkStaff> = {};
@@ -239,20 +241,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (body.phone !== undefined) { const p = text(body.phone, 20); if (p === undefined) { res.status(400).json({ error: 'invalid_input' }); return; } updates.phone = p; }
             if (body.active !== undefined) { if (typeof body.active !== 'boolean') { res.status(400).json({ error: 'invalid_input' }); return; } updates.active = body.active; }
             if (body.specialty !== undefined) { const sp = text(body.specialty, 40); if (sp === undefined) { res.status(400).json({ error: 'invalid_input' }); return; } updates.specialty = sp; }
+            // ช่าง / แม่บ้าน is a label: it can change at any time, and the person's sign-in and jobs go on as they are
+            if (body.role !== undefined) { if (!isStaffRole(body.role)) { res.status(400).json({ error: 'invalid_input' }); return; } updates.role = body.role; }
             if (Object.keys(updates).length === 0) { res.status(400).json({ error: 'nothing_to_update' }); return; }
             await ref.update(updates);
             if (updates.active !== undefined || updates.phone !== undefined) {
-                if (updates.active === false || updates.phone !== undefined) await endLineHousekeeping(ctx.ownerUid, buildingId, staff, updates.active === false);
+                if (updates.active === false || updates.phone !== undefined) await endTeamSessions(ctx.ownerUid, buildingId, staff, updates.active === false);
                 await syncStaffMenu(staff.line_user_id);
             }
-            await audit('UPDATE', 'staff', staff.id, staff.name, { before: { active: staff.active }, after: updates });
+            if (updates.role) await setTeamLabel(ctx.ownerUid, buildingId, { staffId: staff.id, phone: updates.phone !== undefined ? updates.phone : staff.phone }, updates.role);
+            await audit('UPDATE', 'staff', staff.id, staff.name, { before: { active: staff.active, ...(updates.role ? { role: staff.role } : {}) }, after: updates });
             res.status(200).json({ ok: true });
             return;
         }
 
         if (action === 'staff_unlink') {
             await ref.update({ line_user_id: null, linked_at: null });
-            await endLineHousekeeping(ctx.ownerUid, buildingId, staff, false);
+            await endTeamSessions(ctx.ownerUid, buildingId, staff, false);
             await syncStaffMenu(staff.line_user_id);
             await audit('UPDATE', 'staff', staff.id, staff.name, { note: 'LINE unlinked' });
             res.status(200).json({ ok: true });
@@ -420,11 +425,10 @@ async function handleStaff(req: VercelRequest, res: VercelResponse, body: Body) 
     if (!staff || staff.active === false || (portalLine !== null && staff.line_user_id !== portalLine)) { res.status(404).json({ error: 'not_found' }); return; }
 
     if (body.action === 'staff_view') {
-        const cfg = await db.doc(`${b}/data/config`).get();
         const view: StaffWorkView = {
             id: order.id, area: order.area, work_type: order.work_type, description: order.description,
             priority: order.priority, due_date: order.due_date, status: order.status, staff_name: staff.name,
-            dorm_name: cfg.data()?.bill_customization?.dorm_name || '', completion_note: order.completion_note,
+            dorm_name: await placeNameOf(link.ownerUid, link.buildingId), completion_note: order.completion_note,
             reopen_note: order.reopen_note, image_count: order.image_count,
         };
         res.status(200).json({ work_order: view });

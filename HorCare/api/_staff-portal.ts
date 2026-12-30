@@ -8,9 +8,11 @@
  *   3. The portal calls this route with the token. Every call re-reads who the token belongs to and which staff
  *      records carry that LINE id, so unlinking or deactivating someone closes their portal at once.
  *
- *   4. A housekeeper's "จดมิเตอร์" opens the app's meter page: `housekeeper_session` signs them in as the property's housekeeper
- *      account with the same phone (the one Firestore rules already let record meters), creating a passcode-less one
- *      when the manager never made it. Switching the staff record off, unlinking LINE or changing the phone ends it.
+ *   4. "จดมิเตอร์" opens the app's meter page for anyone on the team, ช่าง or แม่บ้าน: `housekeeper_session` signs them in as the
+ *      property's `housekeepers` account with the same phone (the one Firestore rules already let record meters), creating
+ *      a passcode-less one when the manager never made it. The account can record meters and nothing more until the
+ *      owner switches on room or rate rights for it. Switching the staff record off, unlinking LINE or changing the
+ *      phone ends it; changing the person's label does not.
  *
  * /api/staff-portal (public, token-authenticated): overview | cleaning_update | housekeeper_session
  * Work-order actions from the portal go to /api/work-orders with { portal, job } in place of the per-job link.
@@ -24,14 +26,18 @@ import { pushToLineStaff, raiseAlert } from './_alerts.js';
 import { linkCard } from '../src/shared/staffBot.js';
 import { appBaseUrl } from './_notify.js';
 import { rateLimit } from './_abuse-guard.js';
-import type { WorkOrder, WorkStaff } from '../src/shared/workOrders.js';
-import { CLOSED_CLEANING, OPEN_WORK, phoneKey, type PortalCleaningJob, type PortalOverview, type PortalWorkJob } from '../src/shared/staffPortal.js';
+import { STAFF_ROLE_LABELS_TH, type WorkOrder, type WorkStaff } from '../src/shared/workOrders.js';
+import { isAccountOf, personKey, type AccountRecord } from './_team-label.js';
+import { placeNameOf } from './_place-name.js';
+import { CLOSED_CLEANING, OPEN_WORK, type PortalCleaningJob, type PortalDoneJob, type PortalOverview, type PortalWorkJob } from '../src/shared/staffPortal.js';
 
 export const config = { maxDuration: 30 };
 
 const TOKEN_TTL_MS = 30 * 24 * 3600 * 1000;
 /** A compressed photo (900px JPEG) is ~100–250 KB as a data URL; documents must stay well under Firestore's 1 MiB. */
 const MAX_PHOTO_CHARS = 700_000;
+/** Finished cleaning jobs listed on the portal. */
+const DONE_SHOWN = 20;
 const IMAGE_DATA_URL = /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/;
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
@@ -69,28 +75,50 @@ export async function linkedStaff(lineUserId: string): Promise<LinkedStaff[]> {
     return out;
 }
 
-// ── housekeeper sign-in from LINE (the meter page) ────────────────────────────
+// ── sign-in from LINE (the meter page) ────────────────────────────────────────
 
 const hkCol = (owner: string, bld: string) => `users/${owner}/buildings/${bld}/housekeepers`;
 interface HkAccount { id: string; name: string; phone: string; session_version: number }
 
 /**
- * The housekeeper account a housekeeping staff record signs in as: the property's account with the same phone, or a new
+ * The places a person works at, once each. Someone with two records at one property (registered as ช่าง and again as
+ * แม่บ้าน, before both could record meters) is one person there: the record that matches a sign-in account by phone counts.
+ */
+function onePerPlace(records: LinkedStaff[]): LinkedStaff[] {
+    const rank = (s: LinkedStaff) => (personKey(s.staff.phone) ? 0 : 2) + (s.staff.role === 'housekeeping' ? 0 : 1);
+    const best = new Map<string, LinkedStaff>();
+    for (const s of records) {
+        const key = `${s.ownerUid}~${s.buildingId}`;
+        const have = best.get(key);
+        if (!have || rank(s) < rank(have)) best.set(key, s);
+    }
+    return [...best.values()];
+}
+
+/**
+ * The account a staff record signs in as: the property's account with the same phone, or a new
  * one made for LINE sign-in only (it has no passcode, so nobody can sign in to it from the login page).
  * Null when the manager switched that account off: LINE is not a way around it.
  */
 async function housekeeperAccountFor(s: LinkedStaff): Promise<HkAccount | null> {
-    if (s.staff.role !== 'housekeeping' || !s.staff.phone) return null;
-    const mine = phoneKey(s.staff.phone);
-    const docs = (await db.collection(hkCol(s.ownerUid, s.buildingId)).get()).docs
-        .filter(d => phoneKey(String(d.data().phone ?? '')) === mine);
+    const all = (await db.collection(hkCol(s.ownerUid, s.buildingId)).get()).docs;
+    const phone = (s.staff.phone ?? '').replace(/\D/g, '');
+    let docs = all.filter(d => isAccountOf(d.data() as AccountRecord, s.staff));
+    if (docs.length === 0 && personKey(phone)) {
+        // made while this person had no phone on file: still theirs now that they have one
+        docs = all.filter(d => d.data().via_line === true && d.data().staff_id === s.staff.id && !personKey(d.data().phone));
+        for (const d of docs) await d.ref.update({ phone });
+    }
     const now = new Date().toISOString();
-    const pick = (d: (typeof docs)[number], version?: number): HkAccount =>
-        ({ id: d.id, name: String(d.data().name ?? s.staff.name), phone: String(d.data().phone ?? ''), session_version: version ?? Number(d.data().session_version ?? 0) });
+    const pick = async (d: (typeof docs)[number], version?: number): Promise<HkAccount> => {
+        // the staff record carries the label (accounts from before the one team have none, or an older one)
+        if (d.data().role !== s.staff.role) await d.ref.update({ role: s.staff.role });
+        return { id: d.id, name: String(d.data().name ?? s.staff.name), phone: String(d.data().phone || phone), session_version: version ?? Number(d.data().session_version ?? 0) };
+    };
 
     const active = docs.find(d => d.data().is_active !== false);
     if (active) return pick(active);
-    // switched off because the staff record was (endLineHousekeeping); that record is active again, so is this
+    // switched off because the staff record was (endTeamSessions); that record is active again, so is this
     const paused = docs.find(d => d.data().via_line === true && d.data().off_by_staff === true);
     if (paused) {
         const version = Number(paused.data().session_version ?? 0) + 1;
@@ -100,27 +128,33 @@ async function housekeeperAccountFor(s: LinkedStaff): Promise<HkAccount | null> 
     if (docs.length > 0) return null;
 
     const id = `maid_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
-    const phone = s.staff.phone.replace(/\D/g, '');
     await db.doc(`${hkCol(s.ownerUid, s.buildingId)}/${id}`).set({
-        id, name: s.staff.name, phone, notes: 'สร้างอัตโนมัติจากการลงทะเบียนทาง LINE (เข้าใช้ผ่าน LINE เท่านั้น ไม่มีรหัสผ่าน)',
+        id, name: s.staff.name, phone, role: s.staff.role, notes: 'สร้างอัตโนมัติจากการลงทะเบียนทาง LINE (เข้าใช้ผ่าน LINE เท่านั้น ไม่มีรหัสผ่าน)',
         is_active: true, status: 'active', session_version: 0, needs_passcode: true, via_line: true, staff_id: s.staff.id,
         created_at: now, updated_at: now,
     });
     await writeAudit({
-        ownerUid: s.ownerUid, propertyId: s.buildingId, userId: `line:${s.staff.line_user_id ?? ''}`, userName: s.staff.name, role: 'housekeeping',
-        action: 'CREATE', resourceType: 'housekeeper', resourceId: id, resourceLabel: s.staff.name, note: 'housekeeper sign-in created from LINE registration',
+        ownerUid: s.ownerUid, propertyId: s.buildingId, userId: `line:${s.staff.line_user_id ?? ''}`, userName: s.staff.name, role: s.staff.role,
+        action: 'CREATE', resourceType: 'housekeeper', resourceId: id, resourceLabel: s.staff.name, note: 'meter sign-in created from LINE registration',
     });
     return { id, name: s.staff.name, phone, session_version: 0 };
 }
 
 /**
- * A housekeeping staff record was switched off, unlinked from LINE, or given another phone: end the housekeeper
- * sessions opened for it, and switch off the account when it was made for LINE sign-in (`disable`).
+ * A staff record was switched off, unlinked from LINE, or given another phone: end the sessions opened for it, and
+ * switch off the account when it was made for LINE sign-in (`disable`). `staff` is the record as it was before the change.
+ * Someone still on the team through another record (same LINE, same phone) keeps their session: only the spare record went.
  */
-export async function endLineHousekeeping(ownerUid: string, buildingId: string, staff: Pick<WorkStaff, 'role' | 'phone'>, disable: boolean): Promise<void> {
-    if (staff.role !== 'housekeeping' || !staff.phone) return;
-    const mine = phoneKey(staff.phone);
-    const docs = (await db.collection(hkCol(ownerUid, buildingId)).get()).docs.filter(d => phoneKey(String(d.data().phone ?? '')) === mine);
+export async function endTeamSessions(ownerUid: string, buildingId: string, staff: Pick<WorkStaff, 'id' | 'phone' | 'line_user_id'>, disable: boolean): Promise<void> {
+    const key = personKey(staff.phone);
+    if (key && staff.line_user_id) {
+        const others = (await db.collection(`users/${ownerUid}/buildings/${buildingId}/staff`).get()).docs;
+        if (others.some(d => {
+            const o = d.data() as WorkStaff;
+            return d.id !== staff.id && o.active !== false && o.line_user_id === staff.line_user_id && personKey(o.phone) === key;
+        })) return;
+    }
+    const docs = (await db.collection(hkCol(ownerUid, buildingId)).get()).docs.filter(d => isAccountOf(d.data() as AccountRecord, staff));
     for (const d of docs) {
         const off = disable && d.data().via_line === true && d.data().is_active !== false;
         await d.ref.update({
@@ -145,7 +179,7 @@ export async function notifyHousekeepersOfCleaning(
     ownerUid: string, buildingId: string,
     job: { roomNumber: string; serviceType?: string; date?: string | null; slot?: string | null; note?: string | null; urgent?: boolean },
 ): Promise<number> {
-    const dorm = await dormNameOf(ownerUid, buildingId);
+    const dorm = await placeNameOf(ownerUid, buildingId);
     const when = [job.date, job.slot].filter(Boolean).join(' ');
     const lines = [
         `${dorm} · ห้อง ${job.roomNumber}`,
@@ -158,9 +192,6 @@ export async function notifyHousekeepersOfCleaning(
         return url ? linkCard(`🧹 งานแม่บ้านใหม่${job.urgent ? ' (ด่วน)' : ''}`, lines.join('\n'), 'เปิดงานของฉัน', url) : null;
     });
 }
-
-const dormNameOf = async (ownerUid: string, buildingId: string): Promise<string> =>
-    ((await db.doc(`users/${ownerUid}/buildings/${buildingId}/data/config`).get()).data()?.bill_customization?.dorm_name as string | undefined) || 'อาคาร';
 
 /** 'owner~building~id' — how the portal names a job; the server re-checks it belongs to the caller. */
 export function parseJobKey(v: unknown): { ownerUid: string; buildingId: string; id: string } | null {
@@ -175,11 +206,11 @@ async function overview(lineUserId: string): Promise<PortalOverview> {
     const records = await linkedStaff(lineUserId);
     const work: PortalWorkJob[] = [];
     const cleaning: PortalCleaningJob[] = [];
+    const done = new Map<string, PortalDoneJob>();
     const names = new Map<string, string>();
     for (const { ownerUid, buildingId, staff } of records) {
         const base = `users/${ownerUid}/buildings/${buildingId}`;
-        const cfg = (await db.doc(`${base}/data/config`).get()).data();
-        const dorm = cfg?.bill_customization?.dorm_name || 'อาคาร';
+        const dorm = await placeNameOf(ownerUid, buildingId);
         names.set(staff.name, staff.name);
 
         const orders = await db.collection(`${base}/work_orders`).where('assigned_staff_id', '==', staff.id).get();
@@ -192,42 +223,41 @@ async function overview(lineUserId: string): Promise<PortalOverview> {
             });
         }
 
-        // housekeeping requests are assigned to the property's housekeeper accounts: matched by phone number
-        if (staff.role === 'housekeeping' && staff.phone) {
-            const mine = phoneKey(staff.phone);
-            const maids = (await db.collection(`${base}/housekeepers`).get()).docs
-                .filter(m => m.data().is_active !== false && phoneKey(String(m.data().phone ?? '')) === mine).map(m => m.id);
-            // requests nobody has taken yet are offered to every housekeeper of the property
+        const add = (id: string, r: FirebaseFirestore.DocumentData, unassigned: boolean) => {
+            const key = jobKey(ownerUid, buildingId, id);
+            if (cleaning.some(c => c.key === key)) return;   // seen through this person's other record here
+            cleaning.push({
+                key, dorm_name: dorm, room_number: String(r.room_number ?? ''),
+                service_type: String(r.service_type ?? 'general'), description: r.description ?? null,
+                preferred_date: r.preferred_date ?? null, preferred_time_slot: r.preferred_time_slot ?? null,
+                status: r.status, urgent: r.urgency === 'urgent', ...(unassigned ? { unassigned: true } : {}),
+            });
+        };
+        // requests nobody has taken yet are offered to everyone labelled แม่บ้าน at the property
+        if (staff.role === 'housekeeping') {
             const open = await db.collection(`${base}/cleaning`).where('status', '==', 'pending').get();
-            for (const d of open.docs) {
+            for (const d of open.docs) if (!d.data().assigned_maid_id) add(d.id, d.data(), true);
+        }
+        // …and one given to this person is theirs, whatever their label (requests are assigned to sign-in accounts)
+        const accounts = (await db.collection(`${base}/housekeepers`).get()).docs
+            .filter(m => m.data().is_active !== false && isAccountOf(m.data() as AccountRecord, staff));
+        for (const m of accounts) {
+            const reqs = await db.collection(`${base}/cleaning`).where('assigned_maid_id', '==', m.id).get();
+            for (const d of reqs.docs) {
                 const r = d.data();
-                if (r.assigned_maid_id) continue;
-                cleaning.push({
-                    key: jobKey(ownerUid, buildingId, d.id), dorm_name: dorm, room_number: String(r.room_number ?? ''),
-                    service_type: String(r.service_type ?? 'general'), description: r.description ?? null,
-                    preferred_date: r.preferred_date ?? null, preferred_time_slot: r.preferred_time_slot ?? null,
-                    status: 'pending', urgent: r.urgency === 'urgent', unassigned: true,
-                });
-            }
-            for (const maidId of maids) {
-                const reqs = await db.collection(`${base}/cleaning`).where('assigned_maid_id', '==', maidId).get();
-                for (const d of reqs.docs) {
-                    const r = d.data();
-                    if (CLOSED_CLEANING.includes(r.status)) continue;
-                    cleaning.push({
-                        key: jobKey(ownerUid, buildingId, d.id), dorm_name: dorm, room_number: String(r.room_number ?? ''),
-                        service_type: String(r.service_type ?? 'general'), description: r.description ?? null,
-                        preferred_date: r.preferred_date ?? null, preferred_time_slot: r.preferred_time_slot ?? null,
-                        status: r.status, urgent: r.urgency === 'urgent',
-                    });
-                }
+                if (!CLOSED_CLEANING.includes(r.status)) { add(d.id, r, false); continue; }
+                if (r.status === 'cancelled' || !r.completed_at) continue;
+                const key = jobKey(ownerUid, buildingId, d.id);
+                done.set(key, { key, dorm_name: dorm, room_number: String(r.room_number ?? ''), completed_at: String(r.completed_at) });
             }
         }
     }
+    const places = onePerPlace(records);
     return {
-        name: [...names.keys()][0] ?? '', properties: records.length, work, cleaning,
+        name: [...names.keys()][0] ?? '', properties: places.length, work, cleaning,
         roles: [...new Set(records.map(r => r.staff.role))],
-        can_meter: records.some(r => r.staff.role === 'housekeeping' && !!r.staff.phone),
+        can_meter: places.length > 0,
+        done: [...done.values()].sort((a, b) => b.completed_at.localeCompare(a.completed_at)).slice(0, DONE_SHOWN),
     };
 }
 
@@ -256,20 +286,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const photo = body.photo === undefined || body.photo === null ? null
             : typeof body.photo === 'string' && body.photo.length <= MAX_PHOTO_CHARS && IMAGE_DATA_URL.test(body.photo) ? body.photo : undefined;
         if (photo === undefined || (photo && to !== 'completed')) { res.status(400).json({ error: 'invalid_input' }); return; }
-        // the request must be assigned to a housekeeper account with this person's phone, at a property they work for
-        const mine = (await linkedStaff(lineUserId)).filter(s => s.ownerUid === job.ownerUid && s.buildingId === job.buildingId && s.staff.role === 'housekeeping' && s.staff.phone);
+        // the request must be assigned to this person's own account, at a property they work for
+        const mine = (await linkedStaff(lineUserId)).filter(s => s.ownerUid === job.ownerUid && s.buildingId === job.buildingId);
+        const housekeeping = mine.filter(s => s.staff.role === 'housekeeping');
         const base = `users/${job.ownerUid}/buildings/${job.buildingId}`;
         const ref = db.doc(`${base}/cleaning/${job.id}`);
         const r = (await ref.get()).data();
         const maid = r?.assigned_maid_id ? (await db.doc(`${base}/housekeepers/${r.assigned_maid_id}`).get()).data() : undefined;
-        const owns = !!maid && mine.some(s => phoneKey(s.staff.phone!) === phoneKey(String(maid.phone ?? '')));
-        // a request nobody has taken: a housekeeper of this property takes it by acting on it
-        const taking = !!r && !r.assigned_maid_id && mine.length > 0;
+        const owns = !!maid && mine.some(s => isAccountOf(maid as AccountRecord, s.staff));
+        // a request nobody has taken: someone labelled แม่บ้าน at this property takes it by acting on it
+        const taking = !!r && !r.assigned_maid_id && housekeeping.length > 0;
         if (!r || (!owns && !taking) || CLOSED_CLEANING.includes(r.status)) { res.status(404).json({ error: 'not_found' }); return; }
         const now = new Date().toISOString();
-        const me = mine[0]?.staff;
+        const me = (housekeeping[0] ?? mine[0])?.staff;
         if (taking) {
-            const account = await housekeeperAccountFor(mine[0]);
+            const account = await housekeeperAccountFor(onePerPlace(housekeeping)[0]);
             if (!account) { res.status(403).json({ error: 'account_disabled' }); return; }
             await ref.update({ assigned_maid_id: account.id, assigned_maid_name: account.name, assigned_maid_phone: account.phone, assigned_at: now });
         }
@@ -284,7 +315,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             });
         await raiseAlert({
             ownerUid: job.ownerUid, buildingId: job.buildingId, type: 'job_status', kind: 'cleaning',
-            title: `${to === 'completed' ? '✅' : '🧹'} ${me?.name ?? 'แม่บ้าน'}: ${to === 'completed' ? 'ทำเสร็จแล้ว' : 'เริ่มทำ'} ห้อง ${r.room_number ?? ''}`,
+            title: `${to === 'completed' ? '✅' : '🧹'} ${me?.name ?? STAFF_ROLE_LABELS_TH.housekeeping}: ${to === 'completed' ? 'ทำเสร็จแล้ว' : 'เริ่มทำ'} ห้อง ${r.room_number ?? ''}`,
             body: to === 'completed' ? `${note || 'งานทำความสะอาดเสร็จแล้ว'}${photo ? ' · มีรูปหลังทำ' : ''}` : 'รับงานและกำลังทำความสะอาด',
             url: '/?view=operations&tab=cleaning',
         });
@@ -293,13 +324,13 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     if (body.action === 'housekeeper_session') {
-        const places = (await linkedStaff(lineUserId)).filter(s => s.staff.role === 'housekeeping' && s.staff.phone);
-        if (places.length === 0) { res.status(403).json({ error: 'not_housekeeping' }); return; }
+        const places = onePerPlace(await linkedStaff(lineUserId));
+        if (places.length === 0) { res.status(401).json({ error: 'not_linked' }); return; }
         const keyOf = (s: LinkedStaff) => `${s.ownerUid}~${s.buildingId}`;
         const chosen = places.length === 1 ? places[0] : places.find(s => keyOf(s) === body.place);
         if (!chosen) {
             // works at several properties: the page asks which one
-            res.status(200).json({ places: await Promise.all(places.map(async s => ({ key: keyOf(s), name: await dormNameOf(s.ownerUid, s.buildingId) }))) });
+            res.status(200).json({ places: await Promise.all(places.map(async s => ({ key: keyOf(s), name: await placeNameOf(s.ownerUid, s.buildingId) }))) });
             return;
         }
         const account = await housekeeperAccountFor(chosen);
@@ -310,8 +341,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(200).json({
             token,
             session: {
-                owner_uid: chosen.ownerUid, building_id: chosen.buildingId, building_name: await dormNameOf(chosen.ownerUid, chosen.buildingId),
-                maid_id: account.id, name: account.name, maid_name: account.name, phone: account.phone,
+                owner_uid: chosen.ownerUid, building_id: chosen.buildingId, building_name: await placeNameOf(chosen.ownerUid, chosen.buildingId),
+                maid_id: account.id, name: account.name, maid_name: account.name, phone: account.phone, role: chosen.staff.role,
+                // the way back to "งานของฉัน", and to the choice of property when there is one
+                portal: String(body.token), several_places: places.length > 1,
             },
         });
         return;

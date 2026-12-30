@@ -5,8 +5,7 @@
  * One menu per kind of person; the server puts each LINE account on the right one (api/_staff-menu.ts finds them by name):
  *
  *   register      everyone until they are linked (the OA's default)   ลงทะเบียน · คู่มือ · ช่วยเหลือ
- *   technician    ช่าง                                                  งานของฉัน · ส่งงาน · ช่วยเหลือ
- *   housekeeping  แม่บ้าน                                               งานของฉัน · จดมิเตอร์ · ส่งงาน · ช่วยเหลือ
+ *   staff         ช่าง and แม่บ้าน, one team                              งานของฉัน · จดมิเตอร์ · ส่งงาน · ช่วยเหลือ
  *   admin         ผู้ดูแล / แอดมิน (a linked HorCare account)            งานทั้งหมด · ทีมงาน · จดมิเตอร์ · ช่วยเหลือ
  *
  * Every button opens its page at once: it is a link to HorCare's LIFF app (https://liff.line.me/<VITE_LIFF_ID>?open=…),
@@ -18,7 +17,7 @@
  * Usage (Node 18+). Deploy the server first: until it runs this code, linked staff would be left on the register menu.
  *   node scripts/setup-staff-rich-menu.mjs --render      draw rich-menu/staff-<menu>.png for every menu (needs Chrome or Edge)
  *   LINE_STAFF_CHANNEL_ACCESS_TOKEN=… node scripts/setup-staff-rich-menu.mjs --dry-run   ask LINE to validate, change nothing
- *   LINE_STAFF_CHANNEL_ACCESS_TOKEN=… node scripts/setup-staff-rich-menu.mjs             install: create all four, make
+ *   LINE_STAFF_CHANNEL_ACCESS_TOKEN=… node scripts/setup-staff-rich-menu.mjs             install: create all three, make
  *                                         "register" the default, delete the menus this script made before
  *   … --keep-old                          leave the previous menus in place
  *   … --words                             buttons send words (the old way) even when VITE_LIFF_ID is set
@@ -32,9 +31,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const OUT = join(HERE, 'rich-menu');
 const W = 2500, H = 1686;
-const pngOf = menu => join(OUT, `staff-${menu}.png`);
-/** Must match staffMenuName() in src/shared/staffBot.ts. */
-const nameOf = menu => `horcare-staff-${menu}`;
+const pngOf = menu => join(OUT, `staff-${menu === 'staff' ? 'team' : menu}.png`);
+/** Must match staffMenuName() in src/shared/staffBot.ts (the team's menu keeps the housekeepers' name). */
+const nameOf = menu => `horcare-staff-${menu === 'staff' ? 'housekeeping' : menu}`;
 /** Menus made by earlier versions of this script, replaced on install. */
 const LEGACY_NAMES = ['HorCare staff menu'];
 
@@ -61,13 +60,8 @@ const MENUS = {
         low(0, 'คู่มือ', 'วิธีใช้ มีรูปประกอบ', 'guide', 'คู่มือ'),
         low(1, 'ช่วยเหลือ', 'ติดขัดตรงไหน กดที่นี่', 'help', 'ช่วยเหลือ'),
     ] },
-    technician: { chatBarText: 'เมนูงาน', tiles: [
-        wide('งานของฉัน', 'งานซ่อมที่ได้รับทั้งหมด', 'jobs', 'งานของฉัน'),
-        low(0, 'ส่งงาน', 'ถ่ายรูป แล้วกดเสร็จ', 'submit', 'ส่งงาน'),
-        low(1, 'ช่วยเหลือ', 'ติดขัดตรงไหน กดที่นี่', 'help', 'ช่วยเหลือ'),
-    ] },
-    housekeeping: { chatBarText: 'เมนูงาน', tiles: [
-        quad(0, 0, 'งานของฉัน', 'ห้องที่ต้องทำ', 'jobs', 'งานของฉัน', true),
+    staff: { chatBarText: 'เมนูงาน', tiles: [
+        quad(0, 0, 'งานของฉัน', 'งานที่ต้องทำทั้งหมด', 'jobs', 'งานของฉัน', true),
         quad(1, 0, 'จดมิเตอร์', 'น้ำ-ไฟ ถ่ายรูปได้', 'meter', 'จดมิเตอร์'),
         quad(0, 1, 'ส่งงาน', 'ถ่ายรูป แล้วกดเสร็จ', 'submit', 'ส่งงาน'),
         quad(1, 1, 'ช่วยเหลือ', 'ติดขัด กดที่นี่', 'help', 'ช่วยเหลือ'),

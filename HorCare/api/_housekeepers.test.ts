@@ -190,3 +190,34 @@ describe('one phone at several branches of the same owner', () => {
         expect(res.body.session.building_id).toBe(BLD);
     });
 });
+
+describe('ช่าง / แม่บ้าน is a label', () => {
+    it('is แม่บ้าน unless said otherwise, and is kept when an edit does not mention it', async () => {
+        const id = (await add()).body.id;
+        expect(read(`${B}/housekeepers/${id}`)?.role).toBe('housekeeping');
+        await call({ action: 'set_role', maid_id: id, role: 'technician' }, OWNER);
+        await add({ maid_id: id, name: 'ลุงชัย', passcode: '' });
+        expect(read(`${B}/housekeepers/${id}`)).toMatchObject({ name: 'ลุงชัย', role: 'technician' });
+        expect((await login()).body.session).toMatchObject({ maid_id: id, role: 'technician' });
+        expect((await add({ maid_id: id, role: 'boss' })).statusCode).toBe(400);
+    });
+
+    it('changing it needs no passcode, signs nobody out, and the staff record of the same person follows', async () => {
+        seed(`${B}/housekeepers/line1`, { id: 'line1', name: 'เอ', phone: '0822223333', is_active: true, session_version: 3, needs_passcode: true, via_line: true, staff_id: 's1' });
+        seed(`${B}/staff/s1`, { id: 's1', name: 'เอ', phone: '082-222-3333', role: 'housekeeping', active: true, line_user_id: 'U1' });
+        seed(`${B}/staff/s2`, { id: 's2', name: 'บี', phone: '0899999999', role: 'housekeeping', active: true, line_user_id: 'U2' });
+        expect((await call({ action: 'set_role', maid_id: 'line1', role: 'technician' }, OWNER)).statusCode).toBe(200);
+        expect(read(`${B}/housekeepers/line1`)).toMatchObject({ role: 'technician', session_version: 3, is_active: true });
+        expect(read(`${B}/staff/s1`)?.role).toBe('technician');
+        expect(read(`${B}/staff/s2`)?.role).toBe('housekeeping');
+        expect(revoked).not.toContain(housekeeperUid(OWNER, BLD, 'line1'));
+    });
+
+    it('is refused without property.update, for an unknown account, and for an unknown label', async () => {
+        const id = (await add()).body.id;
+        expect((await call({ action: 'set_role', maid_id: id, role: 'technician' }, 'tech')).statusCode).toBe(403);
+        expect((await call({ action: 'set_role', maid_id: 'nope', role: 'technician' }, OWNER)).statusCode).toBe(404);
+        expect((await call({ action: 'set_role', maid_id: id, role: 'owner' }, OWNER)).statusCode).toBe(400);
+        expect(read(`${B}/housekeepers/${id}`)?.role).toBe('housekeeping');
+    });
+});

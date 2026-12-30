@@ -207,10 +207,10 @@ describe('/api/line-staff-webhook', () => {
         expect(reply().text).toContain('สำหรับผู้ดูแล');
     });
 
-    it('a technician is not offered the meter page; an admin opens it in the app', async () => {
+    it('a technician opens the meter page the same way as a housekeeper; an admin opens it in the app', async () => {
         await linkAs('technician');
         await run(signedReq(textEvent('จดมิเตอร์')));
-        expect(reply().text).toContain('แม่บ้านและผู้ดูแล');
+        expect(cardUrl()).toMatch(/&go=meter$/);
         fetchMock.mockClear();
         seed(`owner_line/${LINE_USER}`, { account_uid: OWNER, owner_uid: OWNER, linked_at: '2026-01-01T00:00:00.000Z' });
         await run(signedReq(textEvent('จดมิเตอร์')));
@@ -239,11 +239,18 @@ describe('/api/line-staff-webhook', () => {
         it('linking with a code switches to the working menu for the job, once', async () => {
             const { code } = await issueCode();
             await run(signedReq(textEvent(code)));
-            expect(menuCalls()).toEqual([`POST ${LINE_USER}/richmenu/rm-technician`]);
-            expect(read(`staff_line_menus/${LINE_USER}`)).toMatchObject({ menu: 'technician', id: 'rm-technician' });
+            expect(menuCalls()).toEqual([`POST ${LINE_USER}/richmenu/rm-housekeeping`]);
+            expect(read(`staff_line_menus/${LINE_USER}`)).toMatchObject({ menu: 'staff', id: 'rm-housekeeping' });
             fetchMock.mockClear();
             await run(signedReq(textEvent('งานของฉัน')));
             expect(menuCalls()).toEqual([]);
+        });
+
+        it('a technician still on the old menu moves to the team\'s one with their next message', async () => {
+            await linkAs('technician');
+            seed(`staff_line_menus/${LINE_USER}`, { menu: 'technician', id: 'rm-technician' });
+            await run(signedReq(textEvent('งานของฉัน')));
+            expect(menuCalls()).toEqual([`POST ${LINE_USER}/richmenu/rm-housekeeping`]);
         });
 
         it('a housekeeper gets the menu with meters, an admin the admin menu', async () => {

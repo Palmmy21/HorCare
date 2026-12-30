@@ -5,7 +5,8 @@ import {
     isRole, permissionsForRole,
     type MemberDoc, type Permission, type Role,
 } from '../src/shared/permissions.js';
-import { grantsOf, type HousekeeperGrant } from '../src/shared/housekeeperRooms.js';
+import { accountRole, grantsOf, type HousekeeperGrant } from '../src/shared/housekeeperRooms.js';
+import { STAFF_ROLE_LABELS_TH, type StaffRole } from '../src/shared/workOrders.js';
 import { memberPermissions, teamGrantsOf } from './_team-grants.js';
 
 export interface AuthContext {
@@ -76,7 +77,7 @@ async function authorizeCaller(
             ? await liveHousekeeper(decoded, ownerUid, buildingId) : null;
         if (!hk) { res.status(403).json({ error: 'forbidden' }); return null; }
         return {
-            uid: hk.uid, email: '', displayName: hk.displayName, ownerUid, role: 'housekeeping',
+            uid: hk.uid, email: '', displayName: hk.displayName, ownerUid, role: hk.role,
             permissions: [...HOUSEKEEPER_JOB], isOwner: false, propertyIds: [buildingId],
         };
     }
@@ -133,7 +134,7 @@ export async function buildingExists(ownerUid: string, buildingId: string): Prom
 
 // ── Housekeepers (แม่บ้าน) ────────────────────────────────────────────────────
 
-/** What every housekeeper session may do on her building, with no switch from the owner: read rooms and record meters. */
+/** What every session of the property's team (ช่าง or แม่บ้าน) may do on her building, with no switch from the owner: read rooms and record meters. */
 const HOUSEKEEPER_JOB: Permission[] = ['room.read', 'meter.read', 'meter.record'];
 
 export interface HousekeeperContext {
@@ -141,6 +142,8 @@ export interface HousekeeperContext {
     ownerUid: string;
     buildingId: string;
     maidId: string;
+    /** ช่าง or แม่บ้าน: what the owner or an admin labelled this person; it changes nothing they may do */
+    role: StaffRole;
     /** "ป้าแดง (แม่บ้าน)" — how the audit log names her */
     displayName: string;
     /** what the owner allowed this housekeeper to do with rooms (src/shared/housekeeperRooms.ts) */
@@ -158,11 +161,13 @@ export async function liveHousekeeper(
     if (typeof decoded.hk_maid !== 'string' || !decoded.hk_maid) return null;
     if (decoded.hk_owner !== ownerUid || decoded.hk_building !== buildingId) return null;
     const maid = (await db.doc(`users/${ownerUid}/buildings/${buildingId}/housekeepers/${decoded.hk_maid}`).get()).data() as
-        { name?: string; is_active?: boolean; session_version?: number; permissions?: unknown } | undefined;
+        { name?: string; is_active?: boolean; session_version?: number; permissions?: unknown; role?: unknown } | undefined;
     if (!maid || maid.is_active === false || (maid.session_version ?? 0) !== (decoded.hk_ver ?? -1)) return null;
+    const role = accountRole(maid);
+    const label = STAFF_ROLE_LABELS_TH[role];
     return {
-        uid: decoded.uid, ownerUid, buildingId, maidId: decoded.hk_maid,
-        displayName: maid.name ? `${maid.name} (แม่บ้าน)` : 'แม่บ้าน',
+        uid: decoded.uid, ownerUid, buildingId, maidId: decoded.hk_maid, role,
+        displayName: maid.name ? `${maid.name} (${label})` : label,
         grants: grantsOf(maid),
     };
 }

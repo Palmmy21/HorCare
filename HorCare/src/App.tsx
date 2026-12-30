@@ -5,6 +5,7 @@ import {
   Menu, X, LogOut, Clock, Shield, ShieldCheck, Zap, Ban, Package, MessageSquare, Megaphone, BookOpen, KeyRound, Wallet,
   ChevronDown, ChevronLeft, ChevronsUpDown, MessageCircle, Plus, Check, Pencil, Users, Wrench, SlidersHorizontal, Lock, Trash2 as TrashIcon, Archive, Bell, Smartphone, Sparkles, Store, Map as MapIcon, Car, BookOpenText, ReceiptText,
   Gauge, DoorOpen, Building2, BarChart3, Banknote, Crown, Layers, ArrowRight, Globe2, Router as RouterIcon,
+  ClipboardCheck,
 } from 'lucide-react';
 import { OPEN_VIEW_EVENT } from './utils/openView';
 import { useAuth } from './hooks/useAuth';
@@ -16,6 +17,8 @@ import { useBuildings } from './hooks/useBuildings';
 import { useMembership } from './hooks/useMembership';
 import { canOpenView, firstOpenView } from './shared/viewAccess';
 import { ROLE_LABELS_TH, SEND_BILLS_PERMISSION } from './shared/permissions';
+import { STAFF_ROLE_LABELS_TH } from './shared/workOrders';
+import { staffPortalUrl } from './shared/staffPortal';
 import { useLineThreads } from './hooks/useLineThreads';
 import { useSecurityAlerts } from './hooks/useSecurityAlerts';
 import { groupNav, groupOfView, isGroupOpen, navGroupDefs, parseSavedState, type NavGroupState, type TransientClose } from './utils/navGroups';
@@ -37,12 +40,13 @@ import Dashboard from './components/Dashboard/Dashboard';
 import QuickStart from './components/Dashboard/QuickStart';
 const RoomManagement = lazy(() => import('./components/RoomManagement/RoomManagement'));
 import MeterRecording from './components/MeterRecording/MeterRecording';
+import MeterPlaceBar from './components/MeterRecording/MeterPlaceBar';
 const Settings = lazy(() => import('./components/Settings/Settings'));
 import LoginPage from './components/Auth/LoginPage';
 import GuestHome from './components/Guest/GuestHome';
 import { canStartTrial, effectiveLicense, START_TRIAL_KEY, TRIAL_DAYS, trialDaysLeft } from './shared/trial';
 import { apiPost } from './utils/api';
-import { useMyRoomGrants } from './hooks/useMyRoomGrants';
+import { useMyAccount } from './hooks/useMyAccount';
 import { isPaidLicense, getMaxRooms, getMaxBuildings, canSendLine, isPlusOrAbove } from './hooks/useSubscription';
 import { useMaintenanceRequests, useStockItems } from './hooks/useMaintenanceRequests';
 import { useCleaningRequests } from './hooks/useCleaningRequests';
@@ -127,7 +131,8 @@ function PageLoader({ fullScreen = false }: { fullScreen?: boolean }) {
 const WING_VIEWS: string[] = ['dashboard', 'floorplan', 'parking', 'rooms', 'tenants', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels'];
 
 const VIEW_MODES = ['dashboard', 'floorplan', 'rooms', 'parking', 'internet', 'collections', 'tenants', 'maintenance', 'cleaning', 'operations', 'recording', 'summary', 'invoices', 'currency', 'archives', 'payments', 'parcels', 'workorders', 'messages', 'announcements', 'market', 'accounting', 'ledger', 'leasing', 'security', 'settings', 'manual', 'admin', 'pricing'] as const;
-type ViewMode = (typeof VIEW_MODES)[number];
+/** 'myjobs' is a menu item, not a screen: it leaves for the staff portal, where a LINE session's repairs and cleaning are together. */
+type ViewMode = (typeof VIEW_MODES)[number] | 'myjobs';
 const isViewMode = (v: unknown): v is ViewMode => typeof v === 'string' && (VIEW_MODES as readonly string[]).includes(v);
 const OPS_TABS: OpsTab[] = ['maintenance', 'cleaning', 'team', 'vendors', 'stock', 'assets', 'expenses', 'fines', 'common_fees'];
 /** ใบงาน was removed from ระบบจัดการ: links to it (old alerts, LINE messages, bookmarks) open แจ้งซ่อม instead. */
@@ -301,7 +306,7 @@ function App() {
     return sessionStorage.getItem('horcare_dismiss_notif_banner') === 'true';
   });
 
-  // Maid session state
+  // Maid session state (anyone on a property's team, ช่าง or แม่บ้าน: phone + passcode, or from the team LINE OA)
   const [maidSession, setMaidSession] = useState<HousekeeperSession | null>(() => {
     try {
       const raw = localStorage.getItem('horcare_maid_session');
@@ -311,8 +316,8 @@ function App() {
     }
   });
 
-  // what the owner allowed this housekeeper (rates on the meter page); read live from her own record
-  const maidGrants = useMyRoomGrants(maidSession);
+  // this team member's own record, live: what the owner allowed them, their label (ช่าง / แม่บ้าน) and the branch's name
+  const { grants: maidGrants, role: maidRole, placeName: maidPlace } = useMyAccount(maidSession);
   // the owner's plan decides AI meter reading for her too (the app cannot read the owner's profile in her session)
   const maidFeatures = useHousekeeperFeatures(maidSession);
 
@@ -412,7 +417,7 @@ function App() {
     setActiveBuildingId(maidSession.building_id);
   }
   if (maidSession && currentView !== 'cleaning' && currentView !== 'recording') {
-    setCurrentView('cleaning');
+    setCurrentView(maidSession.portal ? 'recording' : 'cleaning');
   }
 
   // Sync activeBuildingId when buildings load
@@ -728,7 +733,12 @@ function App() {
   const hiddenViews = HIDDEN_VIEWS[collectionStyle];
   const allowedNavItems = maidSession
     ? [
-        { id: 'cleaning' as ViewMode, icon: Sparkles, label: terms.isMarket ? 'ดูแลตลาด/ขยะ' : 'งานแม่บ้าน' },
+        // from LINE: one page holds every job, repairs and cleaning alike. This app's own screen then only adds rooms, for
+        // someone the owner allowed to. Signed in with phone + passcode: this app's screen is the job page.
+        ...(maidSession.portal
+          ? [{ id: 'myjobs' as ViewMode, icon: ClipboardCheck, label: 'งานของฉัน' },
+             ...(maidGrants.some(g => g !== 'rates.update') ? [{ id: 'cleaning' as ViewMode, icon: Building2, label: 'จัดการห้อง' }] : [])]
+          : [{ id: 'cleaning' as ViewMode, icon: ClipboardCheck, label: terms.isMarket ? 'ดูแลตลาด/ขยะ' : 'งานของฉัน' }]),
         ...(terms.usesMeters ? [{ id: 'recording' as ViewMode, icon: Gauge, label: terms.meterRecordingLabel || 'จดมิเตอร์' }] : []),
       ]
     : navItems.filter(i => !hiddenViews.includes(i.id) && (!isStaff || canOpenView(i.id, staffPermissions)));
@@ -791,6 +801,10 @@ function App() {
   }, []);
 
   const handleNavClick = (view: ViewMode) => {
+    if (view === 'myjobs') {
+      if (maidSession?.portal) window.location.assign(staffPortalUrl(maidSession.portal));
+      return;
+    }
     setMeterRoomToShow(undefined);
     // แจ้งซ่อม / งานแม่บ้าน are tabs of ระบบจัดการ (a housekeeper session keeps its own cleaning screen); the removed
     // ใบงาน opens แจ้งซ่อม
@@ -842,7 +856,7 @@ function App() {
 
   // Bottom bar (phone): only the everyday screens, in this order, and only those this account may open. At most five.
   const BOTTOM_NAV: [ViewMode, string][] = [
-    ['dashboard', 'ภาพรวม'], ['cleaning', 'งานแม่บ้าน'], ['rooms', terms.isMarket ? 'แผง' : 'ห้อง'],
+    ['myjobs', 'งานของฉัน'], ['dashboard', 'ภาพรวม'], ['cleaning', maidSession?.portal ? 'จัดการห้อง' : 'งานของฉัน'], ['rooms', terms.isMarket ? 'แผง' : 'ห้อง'],
     ['collections', 'เก็บเงิน'], ['recording', 'จดมิเตอร์'], ['summary', 'บิล'], ['payments', 'ชำระเงิน'], ['messages', 'ข้อความ'],
   ];
   const bottomNavItems = BOTTOM_NAV.flatMap(([id, short]) => {
@@ -1175,6 +1189,9 @@ function App() {
   const unpaidThisMonth = scopedMonthBills.filter(b => b.is_saved && b.payment_status !== 'paid' && b.payment_status !== 'pending').length;
   const savedThisMonth = scopedMonthBills.filter(b => b.is_saved).length;
   const activeBuilding = buildings.find(b => b.id === activeBuildingId);
+  // whose meters / jobs are on screen: the branch's own name, for people who work at several
+  const placeName = maidSession ? maidPlace : activeBuilding?.name ?? '';
+  const headerPlace = maidSession || currentView === 'recording' ? placeName : '';
 
   return (
     <OwnerSignatureContext.Provider value={ownerSignature.signature}>
@@ -1185,7 +1202,7 @@ function App() {
         cleaningRequests={cleaningRequests}
         buildingId={effectiveBuildingId}
         onGoToMaintenance={() => handleNavClick('maintenance')}
-        onGoToCleaning={() => handleNavClick('cleaning')}
+        onGoToCleaning={() => handleNavClick(maidSession?.portal ? 'myjobs' : 'cleaning')}
         muted={toastMuted}
       />
       {/* Paid plan near-expiry reminder — nudge to renew before access lapses */}
@@ -1232,7 +1249,7 @@ function App() {
             }} />
           )}
         </button>
-        <span className="mobile-header-brand"><img src={horcareLogo} alt="" />HorCare</span>
+        <span className="mobile-header-brand"><img src={horcareLogo} alt="" /><b>{headerPlace || 'HorCare'}</b></span>
         <div className="mobile-header-end">
           {user && !maidSession && (
             <NotificationBell inbox={inbox} permissions={staffPermissions} onOpen={openAlert}
@@ -1442,7 +1459,7 @@ function App() {
             !sidebarCollapsed && (
               <div className="sb-user" style={{ cursor: 'default' }}>
                 <span className="sb-avatar" aria-hidden>{(maidSession.maid_name || '?').slice(0, 1)}</span>
-                <span className="sb-user-text"><strong>{maidSession.maid_name}</strong><small>แม่บ้าน</small></span>
+                <span className="sb-user-text"><strong>{maidSession.maid_name}</strong><small>{STAFF_ROLE_LABELS_TH[maidRole]}</small></span>
               </div>
             )
           ) : (
@@ -1721,7 +1738,9 @@ function App() {
           maidSession ? (
             <MaidPortalView
               session={maidSession}
-              buildingName={activeBuilding?.name ?? maidSession.building_name}
+              buildingName={placeName}
+              role={maidRole}
+              grants={maidGrants}
               onGoToRecording={() => setCurrentView('recording')}
               onLogout={handleMaidLogout}
             />
@@ -1751,6 +1770,9 @@ function App() {
           />
         )}
 
+        {currentView === 'recording' && (
+          <MeterPlaceBar name={placeName} changeUrl={maidSession?.portal && maidSession.several_places ? staffPortalUrl(maidSession.portal, 'meter') : undefined} />
+        )}
         {currentView === 'recording' && (
           <MeterRecording
             key={meterRoomToShow ? `room:${meterRoomToShow}` : 'all'}

@@ -25,21 +25,26 @@ export function parseStaffCommand(text: string): StaffCommand | null {
 
 // ── rich menus ───────────────────────────────────────────────────────────────
 
-/** One rich menu per kind of person. `register` is the OA's default: everyone sees it until they are linked. */
-export type StaffMenu = 'register' | 'technician' | 'housekeeping' | 'admin';
-export const STAFF_MENUS: StaffMenu[] = ['register', 'technician', 'housekeeping', 'admin'];
-/** The `name` each menu is created with on LINE; the server finds a menu's id by it. */
-export const staffMenuName = (menu: StaffMenu) => `horcare-staff-${menu}`;
+/**
+ * One rich menu per kind of person. `register` is the OA's default: everyone sees it until they are linked. Technicians and
+ * housekeepers are one team and share `staff`.
+ */
+export type StaffMenu = 'register' | 'staff' | 'admin';
+export const STAFF_MENUS: StaffMenu[] = ['register', 'staff', 'admin'];
+/**
+ * The `name` each menu is created with on LINE; the server finds a menu's id by it. The team's menu keeps the name of the
+ * housekeepers' menu it grew out of (it always held everything: jobs, meters, sending work), so menus already installed on
+ * the OA go on working without being installed again.
+ */
+export const staffMenuName = (menu: StaffMenu) => `horcare-staff-${menu === 'staff' ? 'housekeeping' : menu}`;
 
 /**
- * Which menu a LINE account should see. An admin (a HorCare account linked with an HCO- code) gets the admin menu;
- * staff get the menu of their job, housekeeping first because it holds everything the technician menu does plus meters.
+ * Which menu a LINE account should see. An admin (a HorCare account linked with an HCO- code) gets the admin menu, and
+ * everyone on a property's team the same working menu, whatever their label.
  */
 export function menuFor(who: { admin: boolean; roles: StaffRole[] }): StaffMenu {
     if (who.admin) return 'admin';
-    if (who.roles.includes('housekeeping')) return 'housekeeping';
-    if (who.roles.length > 0) return 'technician';
-    return 'register';
+    return who.roles.length > 0 ? 'staff' : 'register';
 }
 
 // ── wording ──────────────────────────────────────────────────────────────────
@@ -56,14 +61,13 @@ export const NOT_LINKED =
     '⚠️ LINE นี้ยังไม่ได้ลงทะเบียนค่ะ\n\nกดปุ่ม "ลงทะเบียน" ในเมนูด้านล่าง หรือขอ QR จากผู้จัดการแล้วสแกนได้เลย';
 
 export const ADMIN_ONLY = 'เมนูนี้สำหรับผู้ดูแลค่ะ งานของคุณอยู่ที่ปุ่ม "งานของฉัน"';
-export const METER_HOUSEKEEPING_ONLY = 'การจดมิเตอร์เปิดให้แม่บ้านและผู้ดูแลค่ะ หากต้องจดมิเตอร์ กรุณาแจ้งผู้จัดการ';
 
-export function staffHelpText(who: { name: string; roles: StaffRole[] }): string {
+export function staffHelpText(who: { name: string }): string {
     const lines = [
         '• "งานของฉัน" — ดูงานทั้งหมดที่ได้รับ',
         '• "ส่งงาน" — เปิดงานถัดไป ถ่ายรูป แล้วกด "งานเสร็จแล้ว"',
+        '• "จดมิเตอร์" — จดเลขมิเตอร์น้ำ-ไฟ หรือถ่ายรูปมิเตอร์',
     ];
-    if (who.roles.includes('housekeeping')) lines.push('• "จดมิเตอร์" — จดเลขมิเตอร์น้ำ-ไฟ หรือถ่ายรูปมิเตอร์');
     return `สวัสดีค่ะคุณ ${who.name} 👋\n\nกดปุ่มในเมนูด้านล่างได้เลย\n${lines.join('\n')}\n\nงานใหม่จะเด้งเข้ามาในแชทนี้เอง ไม่ต้องทำอะไรเพิ่ม`;
 }
 
@@ -76,8 +80,7 @@ export const ADMIN_HELP =
 
 export const quickLabels = (menu: StaffMenu): string[] => ({
     register: ['ลงทะเบียน', 'คู่มือ'],
-    technician: ['งานของฉัน', 'ส่งงาน'],
-    housekeeping: ['งานของฉัน', 'ส่งงาน', 'จดมิเตอร์'],
+    staff: ['งานของฉัน', 'ส่งงาน', 'จดมิเตอร์'],
     admin: ['งานทั้งหมด', 'ทีมงาน', 'จดมิเตอร์'],
 }[menu]);
 

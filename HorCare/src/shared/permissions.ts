@@ -172,8 +172,9 @@ export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
     'message.read', 'message.send', 'announcement.manage', 'leasing.read', 'leasing.manage',
     'collections.read', 'collections.collect', 'booking.read', 'booking.manage',
   ],
-  technician: ['room.read', 'meter.read', 'work_order.read', 'work_order.update'],
-  housekeeping: ['room.read', 'work_order.read', 'work_order.update'],
+  // One team (src/shared/workOrders.ts STAFF_ROLES): both labels do jobs and record meters, and nothing else.
+  technician: ['room.read', 'meter.read', 'meter.record', 'work_order.read', 'work_order.update'],
+  housekeeping: ['room.read', 'meter.read', 'meter.record', 'work_order.read', 'work_order.update'],
   market_admin: [
     'room.read', 'room.update', 'tenant.read', 'shop.read', 'shop.update',
     'visitor.read', 'visitor.create', 'collections.read', 'collections.collect',

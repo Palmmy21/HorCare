@@ -21,12 +21,18 @@ users/{owner}/buildings/{building}/staff/{staffId}
     name, phone, role: technician | housekeeping, active, line_user_id, linked_at
 ```
 
+- **One team.** `role` is a label an admin or the owner puts on a person (ระบบจัดการ → ทีมช่าง/แม่บ้าน, or the account card on
+  งานแม่บ้าน) and may change at any time. Everyone has the same LINE menu, the same job page and may record meters. The label
+  decides what they are called and who is *offered* new work: cleaning requests nobody has taken go to แม่บ้าน. A job given to
+  a person shows for them whatever their label. Changing it ends no session (`api/_team-label.ts` keeps the staff record
+  and the sign-in account in step).
 - One person = one LINE account, possibly **many staff records** (works for several properties or owners).
   The portal finds them all with a collection-group query on `staff.line_user_id`
   (index: `firestore.indexes.json` → `fieldOverrides` → `staff.line_user_id`, COLLECTION_GROUP).
 - Housekeeping requests (`cleaning`) are assigned to the property's housekeeper accounts (`housekeepers`, the
-  older phone + passcode login). The portal matches a housekeeping staff record to those accounts **by phone number**
-  (last 9 digits: `081-111-2222` = `0811112222` = `+66811112222`) within the same property.
+  older phone + passcode login). The portal matches a staff record to those accounts **by phone number**
+  (last 9 digits: `081-111-2222` = `0811112222` = `+66811112222`) within the same property; someone with no phone on file by `staff_id` on the account made for them.
+- Staff see a property under its **branch name** (`api/_place-name.ts`), not the name printed on bills, which branches may share.
 
 ## Linking a LINE account (two ways)
 
@@ -84,17 +90,16 @@ Properties of the design:
 
 ## Rich menus: one per kind of person
 
-`scripts/setup-staff-rich-menu.mjs` draws and installs four menus (deploy the server first, then run it):
+`scripts/setup-staff-rich-menu.mjs` draws and installs three menus (deploy the server first, then run it):
 
 | Menu | Who | Buttons (each sends that word) |
 |---|---|---|
 | `register` | everyone not linked — the OA's **default** | ลงทะเบียน · คู่มือ · ช่วยเหลือ |
-| `technician` | ช่าง | งานของฉัน · ส่งงาน · ช่วยเหลือ |
-| `housekeeping` | แม่บ้าน | งานของฉัน · จดมิเตอร์ · ส่งงาน · ช่วยเหลือ |
+| `staff` (on LINE: `horcare-staff-housekeeping`) | ช่าง and แม่บ้าน | งานของฉัน · จดมิเตอร์ · ส่งงาน · ช่วยเหลือ |
 | `admin` | a linked HorCare account (owner, manager, front desk) | งานทั้งหมด · ทีมงาน · จดมิเตอร์ · ช่วยเหลือ |
 
 - **Switching.** `api/_staff-menu.ts` `syncStaffMenu(lineUserId)` links the person to the menu `menuFor()` picks
-  (admin, else housekeeping, else technician) and unlinks them — back to `register` — when they are no longer
+  (admin, else staff) and unlinks them — back to `register` — when they are no longer
   linked. It runs after every message and follow, on approval, and when a manager deactivates or unlinks someone, so
   the working menu appears the moment registration is approved and disappears the moment access ends. Menus are found
   on LINE by name (`horcare-staff-<menu>`), so reinstalling them needs no configuration; `staff_line_menus/{lineUserId}`
@@ -108,13 +113,17 @@ Properties of the design:
   deleted. `#ยอด / #ค้าง / #ห้องว่าง` still answer accounts with `finance.read`, but are in no menu.
 - **Guide.** `/?guide=staff` (`StaffGuidePage`): registration and daily use in numbered picture steps.
 
-## Housekeepers: meters and photos
+## Meters and photos
 
 - **จดมิเตอร์** → `/?sp=<token>&go=meter` → `POST /api/staff-portal { action: housekeeper_session }` signs the person in as
   the property's **housekeeper account** with the same phone — the session Firestore rules already allow to record
   meters (`isHousekeeper`) — and the app opens on the meter page. If the manager never made that account, one is
   created for LINE sign-in only (`via_line`, no passcode, so the login page cannot open it). A manager's own account
   that is switched off is never reopened this way.
+- The session gives meters only. Adding or editing rooms and setting rates stay off until the owner switches them on for that
+  person (`housekeepers/{id}.permissions`), whatever the label.
+- The meter page names the property at the top; someone at several gets เปลี่ยนหอ, and "งานของฉัน" leads back to the portal
+  (the session carries the portal token).
 - Deactivating the staff record, unlinking LINE or changing the phone bumps the account's `session_version` (every
   open session ends) and switches a `via_line` account off; reactivating the staff record brings it back.
 - **Finished cleaning with a photo**: `cleaning_update { status: completed, photo }` stores the picture in

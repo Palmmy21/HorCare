@@ -22,6 +22,11 @@ describe('RBAC catalog', () => {
         expect(can('technician', 'payment.create')).toBe(false);
         expect(can('technician', 'audit_log.read')).toBe(false);
         expect(can('housekeeping', 'tenant.read')).toBe(false);
+        // one team: both labels record meters, and neither gets room or rate rights with it
+        for (const role of ['technician', 'housekeeping'] as const) {
+            expect(can(role, 'meter.record')).toBe(true);
+            for (const p of ['room.create', 'room.edit', 'room.delete', 'rates.update', 'finance.read', 'payment.update'] as const) expect(can(role, p)).toBe(false);
+        }
         expect(can('front_desk', 'payment.reconcile')).toBe(false);
         expect(can('front_desk', 'audit_log.read')).toBe(false);
         expect(can('finance', 'room.delete')).toBe(false);

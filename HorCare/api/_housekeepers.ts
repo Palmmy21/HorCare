@@ -1,5 +1,5 @@
 /**
- * /api/housekeepers — housekeeper (แม่บ้าน) accounts and their sign-in.
+ * /api/housekeepers — the sign-in accounts of a property's team (labelled แม่บ้าน or ช่าง).
  *
  * Passcodes never reach a browser: they are stored as scrypt hashes in `housekeepers_auth/{phone}`, which no client may
  * read, and checked here. A successful sign-in returns a Firebase custom token whose claims bind the session to one
@@ -13,7 +13,9 @@
  *            A phone that works at several branches of one owner, with the same passcode at more than one, first gets
  *            { places: [{ key, name }] } and signs in again with the chosen `place`.
  * Staff (property.update on the building):
- *   upsert   { building_id, maid_id?, name, phone, passcode?, notes?, is_active }
+ *   upsert   { building_id, maid_id?, name, phone, passcode?, notes?, is_active, role? }   role: the person's label (kept
+ *            when left out); the person's staff record, matched by phone, follows (api/_team-label.ts)
+ *   set_role { building_id, maid_id, role }   the label alone (ช่าง / แม่บ้าน): no passcode needed, no session ends
  *   delete   { building_id, maid_id }
  *   migrate  { building_id }  – strips passcodes stored in plain text by older versions; those accounts must be given a new one
  * Housekeeper (her own session):
@@ -32,7 +34,10 @@ import { authorize, buildingExists, liveHousekeeper } from './_rbac.js';
 import { ownerCanUseAi } from './_plan-gate.js';
 import { writeAudit } from './_audit.js';
 import { rateLimit, rateLimitBy } from './_abuse-guard.js';
-import { grantsOf, HOUSEKEEPER_GRANTS, isHousekeeperGrant } from '../src/shared/housekeeperRooms.js';
+import { accountRole, grantsOf, HOUSEKEEPER_GRANTS, isHousekeeperGrant } from '../src/shared/housekeeperRooms.js';
+import { isStaffRole } from '../src/shared/workOrders.js';
+import { setTeamLabel } from './_team-label.js';
+import { placeNameOf } from './_place-name.js';
 
 export const config = { maxDuration: 15 };
 
@@ -64,7 +69,7 @@ export function housekeeperUid(ownerUid: string, buildingId: string, maidId: str
 const digits = (v: unknown) => (typeof v === 'string' ? v.replace(/\D/g, '') : '');
 const maidPath = (owner: string, bld: string, id: string) => `users/${owner}/buildings/${bld}/housekeepers/${id}`;
 
-interface MaidDoc { name?: string; is_active?: boolean; session_version?: number }
+interface MaidDoc { role?: unknown; name?: string; is_active?: boolean; session_version?: number }
 
 /**
  * Sign-in records of a phone. `housekeepers_auth/{phone}` is the first branch and names the owner the phone belongs
@@ -112,6 +117,7 @@ interface Body {
     is_active?: unknown;
     place?: unknown;
     permissions?: unknown;
+    role?: unknown;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -119,7 +125,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     const body = (req.body ?? {}) as Body;
     if (body.action === 'login') return login(req, res, body);
     if (body.action === 'features') return features(req, res, body);
-    if (body.action === 'upsert' || body.action === 'delete' || body.action === 'migrate' || body.action === 'set_permissions') return manage(req, res, body);
+    if (body.action === 'upsert' || body.action === 'delete' || body.action === 'migrate' || body.action === 'set_permissions' || body.action === 'set_role') return manage(req, res, body);
     res.status(400).json({ error: 'unknown_action' });
 }
 
@@ -156,7 +162,7 @@ async function login(req: VercelRequest, res: VercelResponse, body: Body) {
     const chosen = matched.length === 1 ? matched[0] : matched.find(m => placeKey(m.auth) === body.place);
     if (!chosen) {
         // works at several branches: the login page asks which one (the passcode was right, so the names may be shown)
-        res.status(200).json({ places: matched.map(m => ({ key: placeKey(m.auth), name: m.auth.building_name || 'หอพัก' })) });
+        res.status(200).json({ places: await Promise.all(matched.map(async m => ({ key: placeKey(m.auth), name: await placeNameOf(m.auth.owner_uid, m.auth.building_id, m.auth.building_name) }))) });
         return;
     }
     const { auth, maid } = chosen;
@@ -167,8 +173,8 @@ async function login(req: VercelRequest, res: VercelResponse, body: Body) {
     res.status(200).json({
         token,
         session: {
-            owner_uid: auth.owner_uid, building_id: auth.building_id, building_name: auth.building_name || 'หอพัก',
-            maid_id: auth.maid_id, name: maid.name ?? auth.name ?? '', maid_name: maid.name ?? auth.name ?? '', phone,
+            owner_uid: auth.owner_uid, building_id: auth.building_id, building_name: await placeNameOf(auth.owner_uid, auth.building_id, auth.building_name),
+            maid_id: auth.maid_id, name: maid.name ?? auth.name ?? '', maid_name: maid.name ?? auth.name ?? '', phone, role: accountRole(maid),
         },
     });
 }
@@ -252,6 +258,27 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         return;
     }
 
+    if (body.action === 'set_role') {
+        const to = body.role;
+        if (!maidId || maidId.includes('/') || !isStaffRole(to)) { res.status(400).json({ error: 'invalid_input' }); return; }
+        const ref = db.doc(maidPath(owner, buildingId, maidId));
+        const snap = await ref.get();
+        if (!snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
+        const m = snap.data() as { name?: string; phone?: string; role?: unknown; via_line?: boolean; staff_id?: string };
+        const from = accountRole(m);
+        if (from !== to) {
+            await ref.update({ role: to, updated_at: nowIso });
+            await setTeamLabel(owner, buildingId, { phone: m.phone, ...(m.via_line && m.staff_id ? { staffId: m.staff_id } : {}) }, to);
+            await writeAudit({
+                ownerUid: owner, propertyId: buildingId, userId: ctx.uid, userName: ctx.displayName, role: ctx.role,
+                action: 'UPDATE', resourceType: 'housekeeper', resourceId: maidId, resourceLabel: m.name ?? maidId,
+                before: { role: from }, after: { role: to }, note: 'เปลี่ยนตำแหน่งทีมงาน', req,
+            });
+        }
+        res.status(200).json({ ok: true, role: to });
+        return;
+    }
+
     if (body.action === 'delete') {
         if (!maidId) { res.status(400).json({ error: 'invalid_input' }); return; }
         const ref = db.doc(maidPath(owner, buildingId, maidId));
@@ -273,13 +300,15 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
     const notes = typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) : '';
     const isActive = body.is_active !== false;
     if (!name || name.length > 80 || !PHONE_RE.test(phone)) { res.status(400).json({ error: 'invalid_input' }); return; }
+    if (body.role !== undefined && !isStaffRole(body.role)) { res.status(400).json({ error: 'invalid_input' }); return; }
+    const role = isStaffRole(body.role) ? body.role : null;
     if (passcode && !PASSCODE_RE.test(passcode)) { res.status(400).json({ error: 'weak_passcode' }); return; }
 
     const id = maidId ?? `maid_${randomUUID().replace(/-/g, '').slice(0, 12)}`;
     const ref = db.doc(maidPath(owner, buildingId, id));
     const snap = await ref.get();
     if (maidId && !snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
-    const prev = snap.exists ? (snap.data() as { phone?: string; is_active?: boolean; session_version?: number; created_at?: string; passcode?: string; needs_passcode?: boolean }) : null;
+    const prev = snap.exists ? (snap.data() as { phone?: string; is_active?: boolean; session_version?: number; created_at?: string; passcode?: string; needs_passcode?: boolean; role?: unknown }) : null;
     const prevPhone = digits(prev?.phone);
     // a new account, or one whose passcode was stripped, cannot exist without a passcode
     if (!passcode && (!prev || prev.needs_passcode || prev.passcode !== undefined || prevPhone !== phone)) {
@@ -309,7 +338,7 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
 
     await ref.set({
         id, name, phone, notes, is_active: isActive, status: isActive ? 'active' : 'off',
-        session_version: sessionVersion, needs_passcode: false,
+        session_version: sessionVersion, needs_passcode: false, role: role ?? accountRole(prev),
         created_at: prev?.created_at ?? nowIso, updated_at: nowIso,
         ...(prev?.passcode !== undefined ? { passcode: admin.firestore.FieldValue.delete() } : {}),
     }, { merge: true });
@@ -329,8 +358,10 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
         await phoneRef.set(authDoc, { merge: true });
     }
 
+    if (role) await setTeamLabel(owner, buildingId, { phone }, role);
     if (endSessions) await signOut(id);
-    await audit(prev ? 'UPDATE' : 'CREATE', id, name, passcode && prev ? 'passcode changed' : undefined);
+    const relabelled = !!prev && !!role && role !== accountRole(prev);
+    await audit(prev ? 'UPDATE' : 'CREATE', id, name, [passcode && prev ? 'passcode changed' : '', relabelled ? `role: ${accountRole(prev)} → ${role}` : ''].filter(Boolean).join(', ') || undefined);
     res.status(200).json({ ok: true, id });
 }
 

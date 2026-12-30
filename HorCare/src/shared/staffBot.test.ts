@@ -24,31 +24,32 @@ describe('menuFor', () => {
     it('gives the registration menu to anyone not linked', () => {
         expect(menuFor({ admin: false, roles: [] })).toBe('register');
     });
-    it('gives staff the menu of their job, with meters whenever they keep house somewhere', () => {
-        expect(menuFor({ admin: false, roles: ['technician'] })).toBe('technician');
-        expect(menuFor({ admin: false, roles: ['housekeeping'] })).toBe('housekeeping');
-        expect(menuFor({ admin: false, roles: ['technician', 'housekeeping'] })).toBe('housekeeping');
+    it('gives everyone on the team the same menu, whatever their label', () => {
+        expect(menuFor({ admin: false, roles: ['technician'] })).toBe('staff');
+        expect(menuFor({ admin: false, roles: ['housekeeping'] })).toBe('staff');
+        expect(menuFor({ admin: false, roles: ['technician', 'housekeeping'] })).toBe('staff');
     });
     it('gives a linked HorCare account the admin menu', () => {
         expect(menuFor({ admin: true, roles: [] })).toBe('admin');
         expect(menuFor({ admin: true, roles: ['technician'] })).toBe('admin');
     });
-    it('names menus the way the setup script creates them', () => {
-        expect(staffMenuName('housekeeping')).toBe('horcare-staff-housekeeping');
+    it('names menus the way the setup script creates them, so a menu already on the OA keeps working', () => {
+        expect(staffMenuName('staff')).toBe('horcare-staff-housekeeping');
+        expect(staffMenuName('register')).toBe('horcare-staff-register');
+        expect(staffMenuName('admin')).toBe('horcare-staff-admin');
     });
 });
 
 describe('wording', () => {
     it('offers only what each menu holds, and never the owner figures', () => {
-        expect(quickLabels('technician')).not.toContain('จดมิเตอร์');
-        expect(quickLabels('housekeeping')).toContain('จดมิเตอร์');
-        for (const menu of ['register', 'technician', 'housekeeping', 'admin'] as const) {
+        expect(quickLabels('register')).not.toContain('จดมิเตอร์');
+        expect(quickLabels('staff')).toEqual(['งานของฉัน', 'ส่งงาน', 'จดมิเตอร์']);
+        for (const menu of ['register', 'staff', 'admin'] as const) {
             expect(quickLabels(menu).some(l => l.startsWith('#'))).toBe(false);
         }
     });
-    it('mentions meters to housekeepers only', () => {
-        expect(staffHelpText({ name: 'มาลี', roles: ['housekeeping'] })).toContain('จดมิเตอร์');
-        expect(staffHelpText({ name: 'สมศักดิ์', roles: ['technician'] })).not.toContain('จดมิเตอร์');
+    it('tells everyone on the team about meters', () => {
+        expect(staffHelpText({ name: 'สมศักดิ์' })).toContain('จดมิเตอร์');
     });
     it('builds a card LINE accepts: a short button label and the link as fallback text', () => {
         const card = linkCard('งาน', 'รายละเอียด', 'ป้ายปุ่มที่ยาวเกินยี่สิบตัวอักษรแน่นอน', 'https://app.example/?sp=abc');

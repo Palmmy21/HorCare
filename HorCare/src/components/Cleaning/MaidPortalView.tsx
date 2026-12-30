@@ -9,7 +9,8 @@ import { useCleaningRequests } from '../../hooks/useCleaningRequests';
 import type { CleaningRequest, HousekeeperSession } from '../../types';
 import { CLEANING_SERVICE_CONFIG, CLEANING_STATUS_CONFIG } from './CleaningPage';
 import MaidRoomsPanel from './MaidRoomsPanel';
-import { useMyRoomGrants } from '../../hooks/useMyRoomGrants';
+import type { HousekeeperGrant } from '../../shared/housekeeperRooms';
+import { STAFF_ROLE_LABELS_TH, type StaffRole } from '../../shared/workOrders';
 
 // ── Lazy Photo Component ───────────────────────────────────────────────────────
 function MaidPhotoViewer({ uid, buildingId, req }: { uid: string; buildingId: string; req: CleaningRequest }) {
@@ -59,41 +60,45 @@ function MaidPhotoViewer({ uid, buildingId, req }: { uid: string; buildingId: st
 interface Props {
   session: HousekeeperSession;
   buildingName?: string;
+  /** The person's label, live. Requests nobody has taken are offered to แม่บ้าน; one given to a ช่าง shows for them too. */
+  role: StaffRole;
+  /** What the owner allowed them to do with rooms, live. */
+  grants: HousekeeperGrant[];
   onGoToRecording: () => void;
   onLogout: () => void;
 }
 
-export default function MaidPortalView({ session, buildingName, onGoToRecording, onLogout }: Props) {
+export default function MaidPortalView({ session, buildingName, role, grants, onGoToRecording, onLogout }: Props) {
   const { requests, loading, acceptRequest, completeRequest } = useCleaningRequests(
     session.owner_uid,
     session.building_id
   );
 
-  const roomGrants = useMyRoomGrants(session);
   const [activeTab, setActiveTab] = useState<'todo' | 'done'>('todo');
   const [actionLoadingId, setActionLoadingId] = useState<string | null>(null);
   const [completingReq, setCompletingReq] = useState<CleaningRequest | null>(null);
   const [completeNote, setCompleteNote] = useState('');
 
-  // Tasks relevant to this maid:
-  // - Either assigned directly to this maid
-  // - Or unassigned pending tasks that any maid can pick up
+  // Tasks relevant to this person:
+  // - Either assigned directly to them
+  // - Or unassigned pending tasks that anyone labelled แม่บ้าน can pick up
+  const takesOpen = role === 'housekeeping';
+  const mineOrOpen = (r: CleaningRequest) => (r.assigned_maid_id ? r.assigned_maid_id === session.maid_id : takesOpen);
   const myTasks = requests.filter(r => {
-    const isMineOrOpen = !r.assigned_maid_id || r.assigned_maid_id === session.maid_id;
+    const isMineOrOpen = mineOrOpen(r);
     const isTodo = r.status === 'pending' || r.status === 'open' || r.status === 'in_progress' || r.status === 'assigned';
     const isDone = r.status === 'completed' || r.status === 'done';
 
     if (activeTab === 'todo') {
       return isMineOrOpen && isTodo;
     } else {
-      return (r.assigned_maid_id === session.maid_id || !r.assigned_maid_id) && isDone;
+      return isMineOrOpen && isDone;
     }
   });
 
   const pendingCount = requests.filter(r => {
-    const isMineOrOpen = !r.assigned_maid_id || r.assigned_maid_id === session.maid_id;
     const isTodo = r.status === 'pending' || r.status === 'open' || r.status === 'in_progress' || r.status === 'assigned';
-    return isMineOrOpen && isTodo;
+    return mineOrOpen(r) && isTodo;
   }).length;
 
   const handleAccept = async (req: CleaningRequest) => {
@@ -134,13 +139,13 @@ export default function MaidPortalView({ session, buildingName, onGoToRecording,
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>
             <div style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', background: 'rgba(255,255,255,0.2)', padding: '0.2rem 0.6rem', borderRadius: 20, fontSize: '0.75rem', fontWeight: 600, marginBottom: '0.5rem' }}>
-              <Sparkles size={12} /> ระบบแม่บ้านประจำหอพัก
+              <Sparkles size={12} /> ทีมงานหอพัก · {STAFF_ROLE_LABELS_TH[role]}
             </div>
             <h1 style={{ fontSize: '1.35rem', fontWeight: 800, margin: '0 0 0.25rem 0' }}>
               สวัสดีคุณ {session.maid_name || session.name}
             </h1>
             <div style={{ fontSize: '0.85rem', opacity: 0.9 }}>
-              {buildingName ? `หอพัก: ${buildingName}` : 'ระบบบันทึกงานแม่บ้าน'} • เบอร์โทร: {session.phone}
+              {buildingName ? `หอพัก: ${buildingName}` : 'ทีมงานหอพัก'}{session.phone ? ` • เบอร์โทร: ${session.phone}` : ''}
             </div>
           </div>
 
@@ -202,8 +207,10 @@ export default function MaidPortalView({ session, buildingName, onGoToRecording,
       </div>
 
       {/* ── Rooms: add / edit, only when the owner allowed it ────── */}
-      <MaidRoomsPanel session={session} grants={roomGrants} />
+      <MaidRoomsPanel session={session} grants={grants} />
 
+      {/* From LINE, every job (cleaning and repairs) is on one page, งานของฉัน: this screen is only for rooms. */}
+      {!session.portal && (<>
       {/* ── Tabs: งานที่ต้องทำ vs ประวัติงานเสร็จสิ้น ──────────────── */}
       <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '2px solid #DCE5EF' }}>
         <button
@@ -431,6 +438,8 @@ export default function MaidPortalView({ session, buildingName, onGoToRecording,
           })}
         </div>
       )}
+
+      </>)}
 
       {/* ── Modal: Complete Job (Maid) ────────────────────────────── */}
       {completingReq && (

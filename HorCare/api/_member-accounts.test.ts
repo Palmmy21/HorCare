@@ -95,6 +95,9 @@ describe('signing in as an administrator', () => {
         const again = await call(uid, { action: 'my_memberships' });
         expect(again.body.memberships[0].permissions).not.toContain('member.manage');
         expect(again.body.memberships[0].permissions).toContain('work_order.update');
+        // and the copy firestore.rules read is put right, so what a role gained later (meters) works with no one saving it again
+        expect(read(`users/${OWNER}/members/${uid}`)?.permissions).toEqual(again.body.memberships[0].permissions);
+        expect(read(`users/${OWNER}/members/${uid}`)?.permissions).toContain('meter.record');
     });
 
     it('someone with no membership gets an empty list; a disabled one is not listed; no token is refused', async () => {

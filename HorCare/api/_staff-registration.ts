@@ -23,7 +23,7 @@ import {
     MAX_PENDING_PER_PROPERTY, REG_CODE_TTL_DAYS, ROLE_TH, cleanPersonName, isRegCode, samePhone, sessionExpired, stepRegistration,
     type BotReply, type RegSession, type StaffRegistration,
 } from '../src/shared/staffRegistration.js';
-import type { WorkStaff } from '../src/shared/workOrders.js';
+import { isStaffRole, type WorkStaff } from '../src/shared/workOrders.js';
 import { ADMIN_HELP, REGISTER_HELP, quickLabels, staffHelpText } from '../src/shared/staffBot.js';
 import { staffIdentity, syncStaffMenu } from './_staff-menu.js';
 import { raiseAlert } from './_alerts.js';
@@ -47,14 +47,14 @@ export const HELP = `สวัสดีค่ะ 👋 นี่คือ LINE �
 const IN_REGISTRATION = '📝 คุณกำลังลงทะเบียนค้างอยู่ ตอบคำถามล่าสุดต่อได้เลย หรือพิมพ์ "ยกเลิก" เพื่อเริ่มใหม่ค่ะ';
 
 /**
- * What this person can do in the team OA, by who they are: a linked technician / housekeeper gets their jobs (and, for
- * housekeeping, meters), a linked admin the admin menu, and anyone else how to register.
+ * What this person can do in the team OA, by who they are: a linked technician / housekeeper gets their jobs and the
+ * meters, a linked admin the admin menu, and anyone else how to register.
  */
 export async function staffHelp(lineUserId: string, now: number = Date.now()): Promise<object[]> {
     const [who, sessionSnap] = await Promise.all([staffIdentity(lineUserId), db.doc(`staff_reg_sessions/${lineUserId}`).get()]);
     const parts: string[] = [];
     if (who.admin) parts.push(ADMIN_HELP);
-    else if (who.staff.length > 0) parts.push(staffHelpText({ name: who.staff[0].staff.name, roles: who.staff.map(s => s.staff.role) }));
+    else if (who.staff.length > 0) parts.push(staffHelpText({ name: who.staff[0].staff.name }));
     else parts.push(HELP);
     const session = sessionSnap.exists ? (sessionSnap.data() as RegSession) : null;
     if (session && !sessionExpired(session, now)) parts.push(IN_REGISTRATION);
@@ -171,7 +171,7 @@ export async function registerStaffFromLiff(
     const dormName: string = cfg?.bill_customization?.dorm_name || '';
     if (!form) return { ok: true, status: 'form', dormName };
 
-    const role = form.role === 'technician' || form.role === 'housekeeping' ? form.role : null;
+    const role = isStaffRole(form.role) ? form.role : null;
     const name = typeof form.name === 'string' ? cleanPersonName(form.name) : null;
     const phone = typeof form.phone === 'string' ? cleanPhone(form.phone) : null;
     if (!role || !name || typeof phone !== 'string') return { ok: false, reason: 'bad_form', message: 'กรุณาเลือกงาน และกรอกชื่อกับเบอร์โทรให้ถูกต้อง' };
@@ -201,7 +201,7 @@ async function submitRegistration(s: RegSession, a: Extract<BotReply, { kind: 's
 type Action = 'status' | 'code_get' | 'code_rotate' | 'code_revoke' | 'list' | 'approve' | 'reject';
 const ACTIONS: Action[] = ['status', 'code_get', 'code_rotate', 'code_revoke', 'list', 'approve', 'reject'];
 
-interface Body { action?: Action; owner_uid?: string; building_id?: string; registration_id?: string; link_staff_id?: string; replace?: boolean; reason?: unknown }
+interface Body { action?: Action; owner_uid?: string; building_id?: string; registration_id?: string; link_staff_id?: string; replace?: boolean; reason?: unknown; /** approve: the label the admin gives a new person, when not what they answered */ role?: unknown }
 
 class HttpError extends Error { constructor(public status: number, public code: string) { super(code); } }
 
@@ -325,7 +325,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             if (staff.line_user_id && staff.line_user_id !== reg.line_user_id && body.replace !== true) throw new HttpError(409, 'staff_already_linked');
             await db.doc(`${base}/staff/${staff.id}`).update({ line_user_id: reg.line_user_id, linked_at: now });
         } else {
-            staff = { id: randomUUID(), name: reg.name, phone: reg.phone, role: reg.role, active: true, line_user_id: reg.line_user_id, linked_at: now, created_at: now };
+            if (body.role !== undefined && !isStaffRole(body.role)) throw new HttpError(400, 'invalid_input');
+            staff = { id: randomUUID(), name: reg.name, phone: reg.phone, role: body.role ?? reg.role, active: true, line_user_id: reg.line_user_id, linked_at: now, created_at: now };
             await db.doc(`${base}/staff/${staff.id}`).set(staff);
         }
         await regRef.update({ status: 'approved', decided_at: now, decided_by: ctx.displayName, staff_id: staff.id });
@@ -333,8 +334,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         // the working menu replaces the registration menu the moment they are approved
         const menu = await syncStaffMenu(reg.line_user_id);
         await linePush(reg.line_user_id, [text(
-            `✅ อนุมัติแล้วค่ะ ยินดีต้อนรับคุณ ${staff.name} (${ROLE_TH[staff.role]})\n\nเมนูด้านล่างเปลี่ยนเป็นเมนูทำงานแล้ว กด "งานของฉัน" เพื่อดูงานได้เลย งานใหม่จะเด้งเข้ามาในแชทนี้เอง`,
-            quickLabels(menu ?? (staff.role === 'housekeeping' ? 'housekeeping' : 'technician')),
+            `✅ อนุมัติแล้วค่ะ ยินดีต้อนรับคุณ ${staff.name} (${ROLE_TH[staff.role]})\n\nเมนูด้านล่างเปลี่ยนเป็นเมนูทำงานแล้ว กด "งานของฉัน" เพื่อดูงาน หรือ "จดมิเตอร์" ได้เลย งานใหม่จะเด้งเข้ามาในแชทนี้เอง`,
+            quickLabels(menu ?? 'staff'),
         )], staffLineToken()).catch(() => undefined);
         res.status(200).json({ ok: true, staff_id: staff.id });
     } catch (e) {

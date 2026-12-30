@@ -87,10 +87,17 @@ export async function myMemberships(uid: string): Promise<Membership[]> {
         const m = (await db.doc(`users/${owner}/members/${uid}`).get()).data() as ManagedMember | undefined;
         if (!m || m.status !== 'active' || !isRole(m.role)) continue;
         const profile = (await db.doc(`users/${owner}`).get()).data() as { display_name?: string; license?: string; access_until?: number; trial_until?: number } | undefined;
+        const permissions = memberPermissions(m, await teamGrantsOf(owner));
+        // firestore.rules read the copy on the member record: bring it up to date when a role's permissions changed since
+        // it was written (e.g. technicians and housekeepers recording meters), so nobody has to be saved again by hand
+        const stored = Array.isArray(m.permissions) ? m.permissions : [];
+        if (stored.length !== permissions.length || !permissions.every(p => stored.includes(p))) {
+            await db.doc(`users/${owner}/members/${uid}`).update({ permissions });
+        }
         out.push({
             owner_uid: owner, owner_name: profile?.display_name ?? '', role: m.role,
             // recomputed from the role and the owner's settings, never trusted from the stored copy
-            permissions: memberPermissions(m, await teamGrantsOf(owner)), property_ids: m.property_ids, managed: m.managed === true,
+            permissions, property_ids: m.property_ids, managed: m.managed === true,
             license: effectiveLicense(profile), access_until: profile?.access_until ?? 0,
         });
     }

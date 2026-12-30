@@ -63,15 +63,26 @@ export function isPriority(v: unknown): v is Priority {
   return typeof v === 'string' && (PRIORITIES as readonly string[]).includes(v);
 }
 
-export type StaffRole = 'technician' | 'housekeeping';
+/**
+ * The team that works at a property is ONE team: same LINE menu, same job page, and everyone may record meters. The role is
+ * a label the owner or an admin puts on a person and may change at any time. It decides what they are called and which
+ * new work is offered to them (requests to clean go to แม่บ้าน until someone takes them), never whether they can sign in.
+ */
+export const STAFF_ROLES = ['technician', 'housekeeping'] as const;
+export type StaffRole = (typeof STAFF_ROLES)[number];
+export const isStaffRole = (v: unknown): v is StaffRole => typeof v === 'string' && (STAFF_ROLES as readonly string[]).includes(v);
 export const STAFF_ROLE_LABELS_TH: Record<StaffRole, string> = { technician: 'ช่าง', housekeeping: 'แม่บ้าน' };
 
 /** Offered when adding a technician; any other text can be typed. */
 export const SPECIALTY_SUGGESTIONS = ['ช่างแอร์', 'ช่างไฟ', 'ช่างประปา', 'ช่างทั่วไป', 'ช่างเฟอร์นิเจอร์', 'ช่างสี'];
 
+/** What a person is called: "ช่างแอร์" for a technician with a specialty, else "ช่าง" / "แม่บ้าน". */
+export const staffRoleLabel = (s: Pick<WorkStaff, 'role' | 'specialty'>): string =>
+  (s.role === 'technician' && s.specialty) || STAFF_ROLE_LABELS_TH[s.role];
+
 /** "สมศักดิ์ · ช่างแอร์" — how a staff member reads in a list to choose from. */
-export const staffOptionLabel = (s: Pick<WorkStaff, 'name' | 'specialty' | 'line_user_id'>): string =>
-  `${s.name}${s.specialty ? ` · ${s.specialty}` : ''}${s.line_user_id ? '' : ' (ยังไม่เชื่อม LINE)'}`;
+export const staffOptionLabel = (s: Pick<WorkStaff, 'name' | 'role' | 'specialty' | 'line_user_id'>): string =>
+  `${s.name} · ${staffRoleLabel(s)}${s.line_user_id ? '' : ' (ยังไม่เชื่อม LINE)'}`;
 
 /** Staff directory entry: users/{owner}/buildings/{b}/staff/{id}. */
 export interface WorkStaff {

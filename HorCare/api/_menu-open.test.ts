@@ -4,7 +4,7 @@ vi.mock('./_firebase.js', async () => (await import('./_fake-firestore.js')).fir
 
 import handler from './_liff-join.js';
 import { fakeReq, fakeRes, resetFake, seed } from './_fake-firestore.js';
-import { REGISTER_HELP, METER_HOUSEKEEPING_ONLY, NOT_LINKED } from '../src/shared/staffBot.js';
+import { REGISTER_HELP, NOT_LINKED } from '../src/shared/staffBot.js';
 import { POS_NOT_LINKED } from '../src/shared/posCare.js';
 import { MENU_TARGETS, isMenuTarget, liffOpenUrl } from '../src/shared/menuOpen.js';
 
@@ -79,13 +79,11 @@ describe('a rich-menu button opens its page at once (/api/liff-join open)', () =
         expect(submit.body.url).toMatch(/\?sp=[A-Za-z0-9_-]+&go=next$/);
     });
 
-    it('จดมิเตอร์ opens the meter page for a housekeeper, and says why not for a technician', async () => {
-        staff('housekeeping');
-        expect((await open('meter')).body.url).toMatch(/\?sp=[A-Za-z0-9_-]+&go=meter$/);
-        resetFake();
-        seed(B, { id: BLD });
-        staff('technician');
-        expect((await open('meter')).body).toEqual({ kind: 'text', title: 'เปิดเมนูนี้ไม่ได้', text: METER_HOUSEKEEPING_ONLY });
+    it('จดมิเตอร์ opens the meter page for everyone on the team, แม่บ้าน or ช่าง', async () => {
+        for (const role of ['housekeeping', 'technician'] as const) {
+            staff(role);
+            expect((await open('meter')).body.url).toMatch(/\?sp=[A-Za-z0-9_-]+&go=meter$/);
+        }
     });
 
     it('someone not linked yet is told how to register, on the page', async () => {

@@ -752,6 +752,10 @@ export interface Housekeeper {
   session_version?: number;
   /** True after an old plain-text passcode was removed: the owner must set a new one. */
   needs_passcode?: boolean;
+  /** ช่าง or แม่บ้าน: a label an admin puts on the person (accounts without one are แม่บ้าน, see accountRole). */
+  role?: import('../shared/workOrders.js').StaffRole;
+  /** Made for LINE sign-in only: no passcode to set. */
+  via_line?: boolean;
   /** What the owner allowed this housekeeper to do with rooms (src/shared/housekeeperRooms.ts); set by the owner only. */
   permissions?: import('../shared/housekeeperRooms.js').HousekeeperGrant[];
   notes?: string;
@@ -767,6 +771,12 @@ export interface HousekeeperSession {
   name?: string;
   maid_name: string;
   phone: string;
+  /** The label at sign-in; the app reads the live one from the person's own record (useMyAccount). */
+  role?: import('../shared/workOrders.js').StaffRole;
+  /** Opened from the team LINE OA: the staff-portal token, the way back to "งานของฉัน" (/?sp=…). */
+  portal?: string;
+  /** Works at more than one property, so the meter page offers to change it. */
+  several_places?: boolean;
 }
 
 

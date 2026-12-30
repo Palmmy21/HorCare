@@ -1,10 +1,10 @@
-import { Camera, CheckCircle2, ClipboardList, Gauge, QrCode, ShieldCheck, Smartphone, UserCheck, Wrench } from 'lucide-react';
+import { Camera, CheckCircle2, ClipboardList, Gauge, MapPin, QrCode, ShieldCheck, Smartphone, UserCheck, Wrench } from 'lucide-react';
 import { LOGO_SRC } from '../../utils/brand';
 
 /**
  * /?guide=staff — how to register and work in the team LINE OA (HorCare Maintenance), opened from the "คู่มือ" button.
  * Public and static: it shows no data. Written for people who rarely use apps — a picture, a number and one short
- * sentence per step — with housekeepers first, since they send work in every day.
+ * sentence per step. Technicians and housekeepers are one team: meters first, which everyone does, then each kind of job.
  */
 
 interface Step { Icon: React.ComponentType<{ size?: number }>; text: string }
@@ -51,14 +51,17 @@ export default function StaffGuidePage() {
                 </section>
 
                 <section className="sp-card">
-                    <h2 className="sg-title">แม่บ้าน</h2>
-                    <h3 className="sg-sub"><Gauge size={18} aria-hidden /> จดมิเตอร์</h3>
+                    <h2 className="sg-title">จดมิเตอร์ (ช่างและแม่บ้าน)</h2>
                     <Steps steps={[
-                        { Icon: Gauge, text: 'กดปุ่ม "จดมิเตอร์" ในเมนู แล้วกดปุ่มสีฟ้าที่ตอบกลับมา' },
+                        { Icon: Gauge, text: 'กดปุ่ม "จดมิเตอร์" ในเมนู ถ้าดูแลหลายหอ เลือกหอที่จะจด' },
+                        { Icon: MapPin, text: 'ดูชื่อหอด้านบนให้ตรงกับหอที่อยู่ ถ้าไม่ตรงกด "เปลี่ยนหอ"' },
                         { Icon: Camera, text: 'เลือกห้อง แล้วพิมพ์เลขมิเตอร์ หรือถ่ายรูปมิเตอร์' },
                         { Icon: CheckCircle2, text: 'กด "บันทึก" ทำห้องถัดไปได้เลย' },
                     ]} />
-                    <h3 className="sg-sub"><Camera size={18} aria-hidden /> ส่งงานทำความสะอาด</h3>
+                </section>
+
+                <section className="sp-card">
+                    <h2 className="sg-title">งานทำความสะอาด</h2>
                     <Steps steps={[
                         { Icon: ClipboardList, text: 'กดปุ่ม "งานของฉัน" จะเห็นห้องที่ต้องทำ' },
                         { Icon: Camera, text: 'ทำเสร็จแล้ว กด "ถ่ายรูปหลังทำ" ถ่ายรูปห้อง' },
@@ -67,7 +70,7 @@ export default function StaffGuidePage() {
                 </section>
 
                 <section className="sp-card">
-                    <h2 className="sg-title">ช่าง</h2>
+                    <h2 className="sg-title">งานซ่อม</h2>
                     <Steps steps={[
                         { Icon: Smartphone, text: 'มีงานใหม่ LINE จะเด้งเตือน กดที่ข้อความนั้น' },
                         { Icon: Wrench, text: 'กด "รับงาน" แล้วกด "เริ่มงาน" เมื่อเริ่มทำ' },

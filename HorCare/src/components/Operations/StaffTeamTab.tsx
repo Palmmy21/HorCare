@@ -6,7 +6,8 @@ import toast from 'react-hot-toast';
 import { apiPost, ApiError } from '../../utils/api';
 import { useWorkOrders } from '../../hooks/useWorkOrders';
 import StaffManagerModal from '../WorkOrders/StaffManagerModal';
-import { STAFF_ROLE_LABELS_TH, type WorkStaff } from '../../shared/workOrders';
+import StaffRolePicker from '../WorkOrders/StaffRolePicker';
+import { STAFF_ROLE_LABELS_TH, staffRoleLabel, type StaffRole, type WorkStaff } from '../../shared/workOrders';
 import type { StaffRegistration } from '../../shared/staffRegistration';
 
 interface Props { uid: string; buildingId: string; onPendingChange?: (n: number) => void }
@@ -44,6 +45,8 @@ export default function StaffTeamTab({ uid, buildingId, onPendingChange }: Props
   const [busy, setBusy] = useState<string | null>(null);
   const [managing, setManaging] = useState(false);
   const [linkTo, setLinkTo] = useState<Record<string, string>>({});
+  /** the label the admin gives someone new, when not what they answered at sign-up */
+  const [roleFor, setRoleFor] = useState<Record<string, StaffRole>>({});
 
   const call = useCallback(<T,>(body: Record<string, unknown>) => apiPost<T>('staff-registration', { owner_uid: uid, building_id: buildingId, ...body }), [uid, buildingId]);
   const fail = (e: unknown) => { const err = e as ApiError; toast.error(ERRORS[err.code] ?? err.message ?? 'ดำเนินการไม่สำเร็จ'); };
@@ -137,11 +140,16 @@ export default function StaffTeamTab({ uid, buildingId, onPendingChange }: Props
                 <option value="-">สร้างเป็นพนักงานใหม่</option>
                 {candidates.map((s: WorkStaff) => <option key={s.id} value={s.id}>เชื่อมกับ: {s.name} ({STAFF_ROLE_LABELS_TH[s.role]}{s.line_user_id ? ' · เชื่อม LINE อยู่แล้ว' : ''})</option>)}
               </select>
+              {(chosen === '-' || (!chosen && !match)) && (
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: '0.85rem' }}>
+                  ตำแหน่ง <StaffRolePicker value={roleFor[p.id] ?? p.role} onChange={r => setRoleFor({ ...roleFor, [p.id]: r })} label={`ตำแหน่งของ ${p.name}`} />
+                </div>
+              )}
               <div style={{ display: 'flex', gap: 6 }}>
                 <button className="btn btn-primary btn-sm" disabled={busy === 'a' + p.id} onClick={() => {
                   const target = chosen === '-' ? '' : (chosen || match?.id || '');
                   const t = staff.find(s => s.id === target);
-                  void run('a' + p.id, { action: 'approve', registration_id: p.id, ...(target ? { link_staff_id: target, replace: !!t?.line_user_id } : {}) }, 'อนุมัติแล้ว — แจ้งทาง LINE ให้เขาแล้ว');
+                  void run('a' + p.id, { action: 'approve', registration_id: p.id, ...(target ? { link_staff_id: target, replace: !!t?.line_user_id } : { role: roleFor[p.id] ?? p.role }) }, 'อนุมัติแล้ว — แจ้งทาง LINE ให้เขาแล้ว');
                 }}>อนุมัติ</button>
                 <button className="btn btn-outline btn-sm" disabled={busy === 'r' + p.id} onClick={() => { const reason = window.prompt('เหตุผลที่ไม่อนุมัติ (ไม่บังคับ — จะส่งให้เขาทาง LINE)'); if (reason !== null) void run('r' + p.id, { action: 'reject', registration_id: p.id, reason }, 'ไม่อนุมัติแล้ว'); }}>ไม่อนุมัติ</button>
               </div>
@@ -159,12 +167,12 @@ export default function StaffTeamTab({ uid, buildingId, onPendingChange }: Props
       <div style={card}>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <strong style={{ display: 'flex', gap: 6, alignItems: 'center' }}><Users size={16} /> ทีมช่างและแม่บ้าน ({staff.filter(s => s.active).length})</strong>
-          <button className="btn btn-outline btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setManaging(true)}>จัดการ / เพิ่มเอง</button>
+          <button className="btn btn-outline btn-sm" style={{ marginLeft: 'auto' }} onClick={() => setManaging(true)}>เพิ่มคน / เปลี่ยนตำแหน่ง</button>
         </div>
         {staff.length === 0 ? <span style={{ color: 'var(--color-gray-500)', fontSize: '0.88rem' }}>ยังไม่มีพนักงาน</span> : staff.map(s => (
           <div key={s.id} style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', opacity: s.active ? 1 : 0.55, fontSize: '0.88rem' }}>
             {s.role === 'technician' ? <Wrench size={14} /> : <Sparkles size={14} />}
-            <strong>{s.name}</strong><span style={{ color: 'var(--color-gray-500)' }}>{STAFF_ROLE_LABELS_TH[s.role]}{s.phone ? ` · ${s.phone}` : ''}</span>
+            <strong>{s.name}</strong><span style={{ color: 'var(--color-gray-500)' }}>{staffRoleLabel(s)}{s.phone ? ` · ${s.phone}` : ''}</span>
             <span style={{ marginLeft: 'auto', fontWeight: 700, color: s.line_user_id ? '#15803D' : '#C2410C', fontSize: '0.78rem' }}>{s.line_user_id ? 'เชื่อม LINE แล้ว' : 'ยังไม่เชื่อม LINE'}</span>
           </div>
         ))}

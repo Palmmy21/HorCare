@@ -13,6 +13,7 @@ import { db } from './_firebase.js';
 import { linePush, staffLineToken, roomLineToken } from './_line.js';
 import { ownerCanSendLine } from './_plan-gate.js';
 import { portalUrlFor } from './_portal-link.js';
+import { placeNameOf } from './_place-name.js';
 import type { AlertType } from '../src/shared/alerts.js';
 
 export type NotificationEvent =
@@ -162,7 +163,8 @@ export async function notify(input: NotifyInput): Promise<NotifyResult> {
     try {
         const base = `users/${input.ownerUid}/buildings/${input.buildingId}`;
         const cfgSnap = await db.doc(`${base}/data/config`).get();
-        const dormName: string = cfgSnap.data()?.bill_customization?.dorm_name || 'หอพัก';
+        // someone on the team may work at several branches: they get the branch's own name, tenants the name on their bills
+        const dormName: string = input.lineUserId ? await placeNameOf(input.ownerUid, input.buildingId) : cfgSnap.data()?.bill_customization?.dorm_name || 'หอพัก';
 
         let recipient: { line_user_id?: string; line_channel?: string } | undefined;
         let data = input.data;

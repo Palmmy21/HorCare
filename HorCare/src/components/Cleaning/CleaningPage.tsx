@@ -12,10 +12,12 @@ import { useHousekeepers } from '../../hooks/useHousekeepers';
 import RoomDeleteRequests from './RoomDeleteRequests';
 import { ApiError } from '../../utils/api';
 import type { CleaningRequest, CleaningServiceType, Housekeeper, Room } from '../../types';
-import { grantsOf, HOUSEKEEPER_GRANTS, HOUSEKEEPER_GRANT_LABELS, type HousekeeperGrant } from '../../shared/housekeeperRooms';
+import StaffRolePicker from '../WorkOrders/StaffRolePicker';
+import { STAFF_ROLE_LABELS_TH, type StaffRole } from '../../shared/workOrders';
+import { accountRole, grantsOf, HOUSEKEEPER_GRANTS, HOUSEKEEPER_GRANT_LABELS, type HousekeeperGrant } from '../../shared/housekeeperRooms';
 
 const MAID_SAVE_ERRORS: Record<string, string> = {
-  phone_in_use: 'เบอร์นี้เป็นบัญชีแม่บ้านคนอื่นในสาขานี้ หรือเป็นของเจ้าของหอรายอื่นอยู่แล้ว (แม่บ้านคนเดียวกันใช้เบอร์เดิมได้ในทุกสาขาของคุณ)',
+  phone_in_use: 'เบอร์นี้เป็นบัญชีคนอื่นในสาขานี้ หรือเป็นของเจ้าของหอรายอื่นอยู่แล้ว (คนเดียวกันใช้เบอร์เดิมได้ในทุกสาขาของคุณ)',
   weak_passcode: 'รหัสผ่านต้องเป็นตัวเลข 6–8 หลัก',
   passcode_required: 'กรุณาตั้งรหัสผ่าน',
   invalid_input: 'กรุณาตรวจสอบชื่อและเบอร์โทร (เบอร์ 9–10 หลัก ขึ้นต้นด้วย 0)',
@@ -159,6 +161,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
     updateHousekeeper,
     deleteHousekeeper,
     setHousekeeperPermissions,
+    setHousekeeperRole,
   } = useHousekeepers(uid, buildingId);
   // only the owner decides what a housekeeper may do with rooms (the server checks this too)
   const isOwnerViewing = auth.currentUser?.uid === uid;
@@ -174,6 +177,19 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
       toast.error(err instanceof ApiError && err.code === 'owner_only' ? 'เฉพาะเจ้าของหอเท่านั้นที่เปลี่ยนสิทธิ์นี้ได้' : 'บันทึกสิทธิ์ไม่สำเร็จ กรุณาลองใหม่');
     } finally {
       setGrantSaving(null);
+    }
+  };
+
+  const [roleSaving, setRoleSaving] = useState<string | null>(null);
+  const changeRole = async (m: Housekeeper, role: StaffRole) => {
+    setRoleSaving(m.id);
+    try {
+      await setHousekeeperRole(m.id, role);
+      toast.success(`เปลี่ยน ${m.name} เป็น${STAFF_ROLE_LABELS_TH[role]}แล้ว`);
+    } catch (err) {
+      toast.error((err instanceof ApiError && MAID_SAVE_ERRORS[err.code]) || 'เปลี่ยนตำแหน่งไม่สำเร็จ กรุณาลองใหม่');
+    } finally {
+      setRoleSaving(null);
     }
   };
 
@@ -205,6 +221,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
   const [maidPhone, setMaidPhone] = useState('');
   const [maidPasscode, setMaidPasscode] = useState('');
   const [maidIsActive, setMaidIsActive] = useState(true);
+  const [maidRole, setMaidRole] = useState<StaffRole>('housekeeping');
 
   // Filter requests
   const filteredRequests = requests.filter(r => {
@@ -311,6 +328,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
           phone: maidPhone.trim(),
           passcode: maidPasscode.trim(),
           is_active: maidIsActive,
+          role: maidRole,
         });
       } else {
         await addHousekeeper({
@@ -318,6 +336,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
           phone: maidPhone.trim(),
           passcode: maidPasscode.trim(),
           is_active: maidIsActive,
+          role: maidRole,
         });
       }
       setShowMaidModal(false);
@@ -340,6 +359,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
     setMaidPhone(m.phone);
     setMaidPasscode(''); // passcodes are never readable; blank keeps the current one
     setMaidIsActive(m.is_active !== false);
+    setMaidRole(accountRole(m));
     setShowMaidModal(true);
   };
 
@@ -382,6 +402,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                 setMaidPhone('');
                 setMaidPasscode('');
                 setMaidIsActive(true);
+                setMaidRole('housekeeping');
                 setShowMaidModal(true);
               }}
               type="button"
@@ -389,7 +410,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
               style={{ display: 'inline-flex', alignItems: 'center', gap: '0.4rem', fontSize: '0.875rem' }}
             >
               <Plus size={16} />
-              + เพิ่มรายชื่อแม่บ้าน
+              + เพิ่มทีมงาน
             </button>
           )}
         </div>
@@ -444,7 +465,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
           }}
         >
           <UserCheck size={16} />
-          รายชื่อแม่บ้าน ({housekeepers.length})
+          ช่างและแม่บ้าน ({housekeepers.length})
         </button>
       </div>
 
@@ -624,7 +645,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                               )}
                             </div>
                           ) : (
-                            <span style={{ color: 'var(--color-gray-400)' }}>ยังไม่ได้มอบหมายแม่บ้าน</span>
+                            <span style={{ color: 'var(--color-gray-400)' }}>ยังไม่ได้มอบหมาย</span>
                           )}
                         </div>
 
@@ -760,23 +781,23 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
           <div style={{ background: '#F2F7FC', border: '1px solid #CFE2F6', borderRadius: 10, padding: '0.875rem 1rem', marginBottom: '1.25rem', display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
             <KeyRound size={20} style={{ color: '#0A6CC2', flexShrink: 0, marginTop: 2 }} />
             <div style={{ fontSize: '0.85rem', color: '#08589F', lineHeight: 1.4 }}>
-              <strong>ระบบเข้าสู่ระบบของแม่บ้าน (Housekeeper Login):</strong>
+              <strong>บัญชีเข้าใช้งานของช่างและแม่บ้าน</strong>
               <div style={{ marginTop: '0.25rem', color: '#102A43' }}>
-                เจ้าของหอสามารถบันทึกแม่บ้าน พร้อมตั้งเบอร์โทรศัพท์และรหัสผ่าน (Passcode) แล้วส่งมอบให้แม่บ้านใช้ Login ได้ที่หน้าแรก โดยแม่บ้านจะเห็นเฉพาะ <strong>งานแม่บ้าน</strong> และ <strong>จดมิเตอร์น้ำไฟ</strong> ถ้าอยากให้แม่บ้านเพิ่มหรือแก้ไข{unitName}เองได้ ให้เปิดสวิตช์ในการ์ดของแม่บ้านคนนั้น ทุกการแก้จะบันทึกไว้ในประวัติการใช้งาน
+                ตั้งเบอร์โทรและรหัสผ่านให้แต่ละคน แล้วให้เขาเข้าสู่ระบบที่หน้าแรก จะเห็นเฉพาะ <strong>งานของตัวเอง</strong> และ <strong>จดมิเตอร์</strong> คนที่ใช้เมนู LINE ของทีมงานไม่ต้องมีรหัสผ่าน บัญชีจะขึ้นที่นี่เองเมื่อเขากดจดมิเตอร์ครั้งแรก ถ้าอยากให้คนไหนเพิ่มหรือแก้ไข{unitName}เองได้ ให้เปิดสวิตช์ในการ์ดของคนนั้น ทุกการแก้จะบันทึกไว้ในประวัติการใช้งาน
               </div>
             </div>
           </div>
 
           {maidsLoading ? (
             <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--color-gray-500)' }}>
-              กำลังโหลดรายชื่อแม่บ้าน...
+              กำลังโหลดรายชื่อทีมงาน...
             </div>
           ) : housekeepers.length === 0 ? (
             <div style={{ textAlign: 'center', padding: '3.5rem 1rem', background: '#fff', borderRadius: 12, border: '1px dashed var(--color-gray-300)' }}>
               <UserCheck size={36} style={{ color: 'var(--color-gray-400)', marginBottom: '0.75rem' }} />
-              <div style={{ fontWeight: 600, color: 'var(--color-gray-700)' }}>ยังไม่มีรายชื่อแม่บ้านในระบบ</div>
+              <div style={{ fontWeight: 600, color: 'var(--color-gray-700)' }}>ยังไม่มีรายชื่อทีมงานในระบบ</div>
               <div style={{ fontSize: '0.825rem', color: 'var(--color-gray-500)', marginTop: '0.25rem' }}>
-                กดปุ่ม "+ เพิ่มรายชื่อแม่บ้าน" เพื่อกำหนดเบอร์โทรและรหัสผ่านสำหรับเข้าใช้งาน
+                กดปุ่ม "+ เพิ่มทีมงาน" เพื่อกำหนดเบอร์โทรและรหัสผ่านสำหรับเข้าใช้งาน
               </div>
             </div>
           ) : (
@@ -805,7 +826,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                           <div>
                             <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#102A43' }}>{m.name}</div>
                             <div style={{ fontSize: '0.75rem', color: 'var(--color-gray-500)', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <Phone size={11} /> {m.phone}
+                              <Phone size={11} /> {m.phone || 'ไม่มีเบอร์โทร'}
                             </div>
                           </div>
                         </div>
@@ -825,14 +846,20 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                         </span>
                       </div>
 
+                      <div style={{ marginBottom: '0.75rem' }}>
+                        <StaffRolePicker value={accountRole(m)} disabled={roleSaving === m.id} label={`ตำแหน่งของ ${m.name}`} onChange={r => void changeRole(m, r)} />
+                      </div>
+
                       {/* Login Credential Box */}
                       <div style={{ background: '#F4F7FB', border: '1px solid #DCE5EF', borderRadius: 8, padding: '0.625rem 0.75rem', marginBottom: '0.75rem' }}>
                         <div style={{ fontSize: '0.75rem', color: 'var(--color-gray-500)', marginBottom: '0.35rem', display: 'flex', alignItems: 'center', gap: '0.3rem' }}>
-                          <ShieldCheck size={13} style={{ color: '#0A6CC2' }} /> ข้อมูลสำหรับเข้าสู่ระบบแม่บ้าน:
+                          <ShieldCheck size={13} style={{ color: '#0A6CC2' }} /> ข้อมูลสำหรับเข้าสู่ระบบ:
                         </div>
                         <div style={{ fontSize: '0.8rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', color: '#29435E' }}>
-                          <span>เบอร์โทร: <strong>{m.phone}</strong></span>
-                          {m.needs_passcode ? (
+                          <span>เบอร์โทร: <strong>{m.phone || '-'}</strong></span>
+                          {m.needs_passcode && m.via_line ? (
+                            <span>เข้าผ่าน LINE <strong>ไม่ต้องใช้รหัส</strong></span>
+                          ) : m.needs_passcode ? (
                             <span style={{ color: '#C2410C', fontWeight: 700 }}>ต้องตั้งรหัสใหม่ (กด "แก้ไข")</span>
                           ) : (
                             <span>รหัส: <strong>ตั้งไว้แล้ว</strong></span>
@@ -878,7 +905,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
 
                       <button
                         onClick={() => {
-                          if (window.confirm(`ต้องการลบแม่บ้าน "${m.name}" ออกจากระบบหรือไม่?`)) {
+                          if (window.confirm(`ต้องการลบ${STAFF_ROLE_LABELS_TH[accountRole(m)]} "${m.name}" ออกจากระบบหรือไม่?`)) {
                             deleteHousekeeper(m.id).catch(() => toast.error('ลบไม่สำเร็จ กรุณาลองใหม่'));
                           }
                         }}
@@ -979,7 +1006,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
               </div>
 
               <div>
-                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>มอบหมายแม่บ้านทันที (ถ้ามี)</label>
+                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>มอบหมายทันที (ถ้ามี)</label>
                 <select
                   value={reqMaidId}
                   onChange={e => setReqMaidId(e.target.value)}
@@ -987,7 +1014,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                 >
                   <option value="">-- ยังไม่ระบุ --</option>
                   {housekeepers.filter(m => m.is_active !== false).map(m => (
-                    <option key={m.id} value={m.id}>{m.name} ({m.phone})</option>
+                    <option key={m.id} value={m.id}>{m.name} · {STAFF_ROLE_LABELS_TH[accountRole(m)]}{m.phone ? ` (${m.phone})` : ''}</option>
                   ))}
                 </select>
               </div>
@@ -1035,14 +1062,19 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
             <div style={{ padding: '1.25rem 1.5rem', borderBottom: '1px solid var(--color-gray-200)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <div style={{ fontWeight: 700, fontSize: '1.1rem', color: 'var(--color-text)', display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                 <UserCheck size={18} style={{ color: 'var(--color-primary)' }} />
-                {editingMaid ? 'แก้ไขข้อมูลแม่บ้าน' : 'เพิ่มรายชื่อแม่บ้าน'}
+                {editingMaid ? 'แก้ไขข้อมูลทีมงาน' : 'เพิ่มทีมงาน'}
               </div>
               <button onClick={() => setShowMaidModal(false)} type="button" style={{ background: 'none', border: 'none', fontSize: '1.25rem', cursor: 'pointer', color: 'var(--color-gray-400)' }}>✕</button>
             </div>
 
             <form onSubmit={handleSaveMaid} style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>ชื่อ-นามสกุล หรือ ชื่อเรียกแม่บ้าน *</label>
+                <span style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>ตำแหน่ง</span>
+                <StaffRolePicker value={maidRole} onChange={setMaidRole} label="ตำแหน่ง" />
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>ชื่อ-นามสกุล หรือ ชื่อเรียก *</label>
                 <input
                   type="text"
                   required
@@ -1081,7 +1113,7 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 8, border: '1px solid var(--color-gray-300)', fontSize: '0.9rem' }}
                 />
                 <div style={{ fontSize: '0.725rem', color: 'var(--color-gray-500)', marginTop: '0.25rem' }}>
-                  ระบบเก็บรหัสแบบเข้ารหัส จึงดูย้อนหลังไม่ได้ — จดไว้แล้วส่งให้แม่บ้าน การเปลี่ยนรหัสหรือปิดบัญชีจะทำให้เครื่องที่ล็อกอินอยู่ออกจากระบบทันที
+                  ระบบเก็บรหัสแบบเข้ารหัส จึงดูย้อนหลังไม่ได้ — จดไว้แล้วส่งให้เจ้าตัว การเปลี่ยนรหัสหรือปิดบัญชีจะทำให้เครื่องที่ล็อกอินอยู่ออกจากระบบทันที
                 </div>
               </div>
 
@@ -1136,15 +1168,15 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
 
             <div style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
               <div>
-                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>เลือกแม่บ้านผู้รับผิดชอบ</label>
+                <label style={{ display: 'block', fontSize: '0.825rem', fontWeight: 600, marginBottom: '0.35rem' }}>เลือกผู้รับผิดชอบ</label>
                 <select
                   value={selectedMaidId}
                   onChange={e => setSelectedMaidId(e.target.value)}
                   style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: 8, border: '1px solid var(--color-gray-300)', fontSize: '0.9rem' }}
                 >
-                  <option value="">-- ไม่ระบุแม่บ้าน --</option>
+                  <option value="">-- ไม่ระบุ --</option>
                   {housekeepers.map(m => (
-                    <option key={m.id} value={m.id}>{m.name} ({m.phone}) {m.is_active !== false ? '' : '[พักงาน]'}</option>
+                    <option key={m.id} value={m.id}>{m.name} · {STAFF_ROLE_LABELS_TH[accountRole(m)]}{m.phone ? ` (${m.phone})` : ''} {m.is_active !== false ? '' : '[พักงาน]'}</option>
                   ))}
                 </select>
               </div>

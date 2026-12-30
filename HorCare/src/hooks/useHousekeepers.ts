@@ -5,6 +5,7 @@ import { auth, db } from '../firebase/config';
 import { apiPost } from '../utils/api';
 import type { Housekeeper, HousekeeperSession } from '../types';
 import type { HousekeeperGrant } from '../shared/housekeeperRooms';
+import type { StaffRole } from '../shared/workOrders';
 
 /**
  * Housekeeper accounts of one building. Reading is straight from Firestore (the records hold no passcode);
@@ -65,11 +66,12 @@ export function useHousekeepers(
     passcode: string;
     notes?: string;
     is_active?: boolean;
+    role?: StaffRole;
     buildingName?: string;
   }) => {
     const res = await call({
       action: 'upsert', name: data.name.trim(), phone: data.phone, passcode: data.passcode.trim(),
-      notes: data.notes?.trim() || '', is_active: data.is_active !== false, building_name: data.buildingName || '',
+      notes: data.notes?.trim() || '', is_active: data.is_active !== false, building_name: data.buildingName || '', ...(data.role ? { role: data.role } : {}),
     });
     return res.id;
   }, [call]);
@@ -77,13 +79,13 @@ export function useHousekeepers(
   /** `passcode` empty or absent keeps the current one. */
   const updateHousekeeper = useCallback(async (
     maidId: string,
-    updates: { name: string; phone: string; passcode?: string; notes?: string; is_active?: boolean },
+    updates: { name: string; phone: string; passcode?: string; notes?: string; is_active?: boolean; role?: StaffRole },
     buildingName?: string
   ) => {
     await call({
       action: 'upsert', maid_id: maidId, name: updates.name.trim(), phone: updates.phone,
       passcode: updates.passcode?.trim() || '', notes: updates.notes?.trim() || '',
-      is_active: updates.is_active !== false, building_name: buildingName || '',
+      is_active: updates.is_active !== false, building_name: buildingName || '', ...(updates.role ? { role: updates.role } : {}),
     });
   }, [call]);
 
@@ -96,9 +98,15 @@ export function useHousekeepers(
     await call({ action: 'set_permissions', maid_id: maidId, permissions });
   }, [call]);
 
+  /** ช่าง / แม่บ้าน: only a label, so nobody is signed out and no passcode is asked for. */
+  const setHousekeeperRole = useCallback(async (maidId: string, role: StaffRole) => {
+    await call({ action: 'set_role', maid_id: maidId, role });
+  }, [call]);
+
   return {
     housekeepers,
     loading,
+    setHousekeeperRole,
     addHousekeeper,
     updateHousekeeper,
     deleteHousekeeper,

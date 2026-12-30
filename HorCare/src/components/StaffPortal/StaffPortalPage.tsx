@@ -4,7 +4,7 @@ import { startHousekeeperSession } from '../../hooks/useHousekeepers';
 import { compressImage } from '../../utils/imageCompress';
 import type { HousekeeperSession } from '../../types';
 import StaffWorkPage from '../WorkOrders/StaffWorkPage';
-import { PRIORITY_LABELS_TH, WORK_STATUS_LABELS_TH, WORK_TYPE_LABELS_TH } from '../../shared/workOrders';
+import { PRIORITY_LABELS_TH, STAFF_ROLE_LABELS_TH, WORK_STATUS_LABELS_TH, WORK_TYPE_LABELS_TH } from '../../shared/workOrders';
 import { sortWork, type PortalCleaningJob, type PortalOverview, type PortalWorkJob } from '../../shared/staffPortal';
 import { LOGO_SRC } from '../../utils/brand';
 
@@ -24,14 +24,14 @@ async function post<T>(body: object): Promise<{ ok: boolean; status: number; dat
  * Staff portal (/?sp=<token>): every job assigned to this technician / housekeeper, at every property they work for.
  * The token comes from the team LINE OA ("งานของฉัน"); there is no password. See docs/STAFF_LINE_ARCHITECTURE.md.
  *
- * The rich menu's other buttons land here too: `&go=next` opens the job to do next, `&go=meter` signs a housekeeper in
- * to the app's meter page. Built for people who rarely use apps: few words, large buttons, and the phone's back button
+ * The rich menu's other buttons land here too: `&go=next` opens the job to do next, `&go=meter` signs the person in
+ * to the app's meter page (after asking which property, when they work at several). Built for people who rarely use apps: few words, large buttons, and the phone's back button
  * returns to the list instead of closing the page.
  */
 interface HkState { state: 'idle' | 'busy' | 'choose' | 'error'; places?: { key: string; name: string }[]; message?: string }
 const HK_ERRORS: Record<string, string> = {
-    account_disabled: 'บัญชีแม่บ้านของคุณถูกปิดอยู่ กรุณาแจ้งผู้จัดการ',
-    not_housekeeping: 'หน้านี้เปิดให้แม่บ้านเท่านั้น กรุณาแจ้งผู้จัดการ',
+    account_disabled: 'บัญชีจดมิเตอร์ของคุณที่นี่ถูกปิดอยู่ กรุณาแจ้งผู้จัดการ',
+    not_linked: 'LINE นี้ไม่ได้อยู่ในทีมงานแล้ว กรุณาแจ้งผู้จัดการ',
 };
 
 export default function StaffPortalPage() {
@@ -54,7 +54,7 @@ export default function StaffPortalPage() {
         setState('ready');
     }, [token]);
 
-    // Open the app's meter page as this housekeeper.
+    // Open the app's meter page as this person.
     const openMeter = useCallback(async (place?: string) => {
         setHk({ state: 'busy' });
         const r = await post<{ token?: string; session?: HousekeeperSession; places?: { key: string; name: string }[] }>({ action: 'housekeeper_session', token, place });
@@ -64,6 +64,7 @@ export default function StaffPortalPage() {
             return;
         }
         try {
+            // the session carries this page's token, so the meter page can lead back to "งานของฉัน"
             await startHousekeeperSession(r.data.token, r.data.session);
             window.location.replace('/?view=recording');
         } catch {
@@ -148,7 +149,7 @@ export default function StaffPortalPage() {
             <header className="sp-head">
                 <img src={LOGO_SRC} alt="" width={36} height={36} />
                 <div className="sp-head-text">
-                    <h1>สวัสดีคุณ {data.name}</h1>
+                    <h1>สวัสดีคุณ {data.name} <span className="sp-chip">{data.roles.map(r => STAFF_ROLE_LABELS_TH[r]).join(' · ')}</span></h1>
                     <p>{total === 0 ? 'ไม่มีงานค้าง 🎉' : `งานที่ต้องทำ ${total} งาน`}{data.properties > 1 ? ` · ${data.properties} สถานที่` : ''}</p>
                 </div>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => void load()} aria-label="โหลดใหม่"><RefreshCw size={18} /></button>
@@ -166,8 +167,8 @@ export default function StaffPortalPage() {
                     </button>
                 )}
                 {hk.state === 'choose' && hk.places && (
-                    <section className="sp-card" role="dialog" aria-label="เลือกสถานที่">
-                        <p className="sp-choose-title">เลือกสถานที่</p>
+                    <section className="sp-card" role="dialog" aria-label="เลือกหอที่จะจดมิเตอร์">
+                        <p className="sp-choose-title">จะจดมิเตอร์ของหอไหน?</p>
                         <div className="sp-choose">
                             {hk.places.map(p => (
                                 <button key={p.key} type="button" className="btn btn-outline" onClick={() => void openMeter(p.key)}>{p.name}</button>
@@ -180,7 +181,7 @@ export default function StaffPortalPage() {
 
                 {todo.length > 0 && (
                     <section>
-                        <h2 className="sp-section"><Wrench size={16} aria-hidden /> ใบงาน</h2>
+                        <h2 className="sp-section"><Wrench size={16} aria-hidden /> งานซ่อมและงานที่ได้รับมอบหมาย</h2>
                         <ul className="sp-list">{todo.map(j => <WorkRow key={j.key} job={j} onOpen={() => openJobPage(j.key)} />)}</ul>
                     </section>
                 )}
@@ -197,7 +198,7 @@ export default function StaffPortalPage() {
                                     </div>
                                     <p className="sp-job-desc">{SERVICE_TH[c.service_type] ?? c.service_type}{c.description ? ` · ${c.description}` : ''}</p>
                                     <p className="sp-job-meta">
-                                        <span><MapPin size={13} aria-hidden /> {c.dorm_name}</span>
+                                        <span className="sp-place"><MapPin size={14} aria-hidden /> {c.dorm_name}</span>
                                         {c.preferred_date && <span><Calendar size={13} aria-hidden /> {c.preferred_date}{c.preferred_time_slot ? ` ${c.preferred_time_slot}` : ''}</span>}
                                         {c.urgent && <span className="sp-urgent">ด่วน</span>}
                                     </p>
@@ -230,6 +231,17 @@ export default function StaffPortalPage() {
                     </section>
                 )}
 
+                {data.done.length > 0 && (
+                    <details className="sp-card sp-done">
+                        <summary>งานทำความสะอาดที่ทำเสร็จแล้ว ({data.done.length})</summary>
+                        <ul>
+                            {data.done.map(d => (
+                                <li key={d.key}><span>ห้อง {d.room_number} · {d.dorm_name}</span><span>{new Date(d.completed_at).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span></li>
+                            ))}
+                        </ul>
+                    </details>
+                )}
+
                 {total === 0 && waiting.length === 0 && (
                     <div className="sp-card sp-empty">
                         <CheckCircle2 size={32} aria-hidden />
@@ -252,7 +264,7 @@ function WorkRow({ job, onOpen }: { job: PortalWorkJob; onOpen: () => void }) {
                 </div>
                 <p className="sp-job-desc">{WORK_TYPE_LABELS_TH[job.work_type]} · {job.description}</p>
                 <p className="sp-job-meta">
-                    <span><MapPin size={13} aria-hidden /> {job.dorm_name}</span>
+                    <span className="sp-place"><MapPin size={14} aria-hidden /> {job.dorm_name}</span>
                     {job.due_date && <span><Calendar size={13} aria-hidden /> ภายใน {job.due_date}</span>}
                     {(job.priority === 'urgent' || job.priority === 'high') && <span className="sp-urgent">{PRIORITY_LABELS_TH[job.priority]}</span>}
                 </p>

@@ -55,6 +55,7 @@ describe('housekeeper sign-in from LINE (meter page)', () => {
         addAuthUser('o2', 'o2@x.com', 'Owner 2');
         seed('users/o2', { uid: 'o2', license: 'monthly_large' });
         seed('users/o2/buildings/bB', { id: 'bB' });
+        seed(`${A}/staff/s1`, { name: 'ช่างเอ', phone: '081-111-2222', role: 'technician', active: false, line_user_id: LINE });   // works at one place here
     });
 
     it('signs a housekeeper in as the property\'s housekeeper account with the same phone', async () => {
@@ -65,8 +66,7 @@ describe('housekeeper sign-in from LINE (meter page)', () => {
         expect(listPaths(`${B}/housekeepers/`)).toHaveLength(1);
     });
 
-    it('is refused to a technician, to a bad link, and when the manager switched the account off', async () => {
-        expect((await session(OTHER_LINE)).statusCode).toBe(403);
+    it('is refused to a bad link, and when the manager switched the account off', async () => {
         expect((await call(portal, { action: 'housekeeper_session', token: 'x'.repeat(32) })).statusCode).toBe(401);
         seed(`${B}/housekeepers/m1`, { name: 'เอ', phone: '+66811112222', is_active: false });
         expect((await session()).body.error).toBe('account_disabled');
@@ -102,7 +102,78 @@ describe('housekeeper sign-in from LINE (meter page)', () => {
         expect(read(`${B}/housekeepers/${made}`)).toMatchObject({ is_active: true, session_version: 3 });
     });
 
-    it('asks which property when the person keeps house at more than one', async () => {
+    it('lets a technician in too, under their own label and with meters only', async () => {
+        const r = await session(OTHER_LINE);
+        expect(r.statusCode).toBe(200);
+        expect(r.body.session).toMatchObject({ building_id: 'bA', maid_name: 'คนอื่น', role: 'technician', several_places: false });
+        expect(r.body.session.portal).toMatch(/^[A-Za-z0-9_-]{20,}$/);
+        const made = read(`${A}/housekeepers/${r.body.session.maid_id}`)!;
+        expect(made).toMatchObject({ role: 'technician', via_line: true, staff_id: 's2', phone: '0899999999' });
+        expect(made.permissions).toBeUndefined();   // no room or rate rights came with it
+    });
+
+    it('works for someone with no phone on file, and keeps the same account once they have one', async () => {
+        seed(`${B}/staff/s9`, { id: 's9', name: 'เอ', phone: null, role: 'technician', active: true, line_user_id: LINE });
+        const made = (await session()).body.session.maid_id as string;
+        expect(made).not.toBe('m1');
+        expect((await session()).body.session.maid_id).toBe(made);
+        expect((await manager({ action: 'staff_update_info', staff_id: 's9', phone: '0822223333' })).statusCode).toBe(200);
+        expect(read(`${B}/housekeepers/${made}`)).toMatchObject({ session_version: 1 });   // what was open has ended
+        expect((await session()).body.session.maid_id).toBe(made);
+        expect(read(`${B}/housekeepers/${made}`)).toMatchObject({ phone: '0822223333' });
+        // two people without a phone are never taken for each other
+        seed(`${B}/staff/s10`, { id: 's10', name: 'บี', phone: '-', role: 'technician', active: true, line_user_id: OTHER_LINE });
+        seed(`${A}/staff/s2`, { name: 'คนอื่น', role: 'technician', active: false, line_user_id: OTHER_LINE });
+        const bee = await session(OTHER_LINE);
+        expect(bee.body.session.maid_name).toBe('บี');
+        expect(bee.body.session.maid_id).not.toBe(made);
+    });
+
+    it('a new label shows on the account and ends nothing', async () => {
+        seed(`${B}/staff/s9`, { id: 's9', name: 'เอ', phone: '0811112222', role: 'housekeeping', active: true, line_user_id: LINE });
+        const before = claimsOf((await session()).body.token).claims;
+        expect((await manager({ action: 'staff_update_info', staff_id: 's9', role: 'technician' })).statusCode).toBe(200);
+        expect(read(`${B}/staff/s9`)).toMatchObject({ role: 'technician', line_user_id: LINE, active: true });
+        expect(read(`${B}/housekeepers/m1`)).toMatchObject({ role: 'technician' });
+        expect(read(`${B}/housekeepers/m1`)?.session_version ?? 0).toBe(before.hk_ver);
+        const after = await session();
+        expect(after.body.session).toMatchObject({ maid_id: 'm1', role: 'technician' });
+        expect(claimsOf(after.body.token).claims).toEqual(before);
+        expect((await manager({ action: 'staff_update_info', staff_id: 's9', role: 'boss' })).statusCode).toBe(400);
+    });
+
+    it('switching a technician off ends their session as well', async () => {
+        seed(`${B}/staff/s9`, { id: 's9', name: 'เอ', phone: '0822223333', role: 'technician', active: true, line_user_id: LINE });
+        const made = (await session()).body.session.maid_id as string;
+        await manager({ action: 'staff_update_info', staff_id: 's9', active: false });
+        expect(read(`${B}/housekeepers/${made}`)).toMatchObject({ is_active: false, session_version: 1 });
+        expect((await call(portal, { action: 'housekeeper_session', token: 'x'.repeat(32) })).statusCode).toBe(401);
+    });
+
+    it('someone registered twice at one property is one person there: no choice to make, and removing the spare record cuts nothing', async () => {
+        seed(`${B}/staff/s9`, { id: 's9', name: 'เอ', phone: '0811112222', role: 'housekeeping', active: true, line_user_id: LINE });
+        seed(`${B}/staff/s8`, { id: 's8', name: 'เอ', phone: '081-111-2222', role: 'technician', active: true, line_user_id: LINE });
+        const r = await session();
+        expect(r.body.session).toMatchObject({ building_id: 'bB', maid_id: 'm1', several_places: false });
+        await manager({ action: 'staff_update_info', staff_id: 's8', active: false });
+        expect(read(`${B}/housekeepers/m1`)?.session_version ?? 0).toBe(0);
+        await manager({ action: 'staff_update_info', staff_id: 's9', active: false });
+        expect(read(`${B}/housekeepers/m1`)?.session_version).toBe(1);
+    });
+
+    it('names each property as the owner does, even when the bills of both carry one name', async () => {
+        seed(`${A}`, { id: 'bA', name: 'เขาน้อย' });
+        seed(`${B}`, { id: 'bB', name: 'หลังโกดัง' });
+        for (const b of [A, B]) seed(`${b}/data/config`, { bill_customization: { dorm_name: 'หอพี่เมย์' } });
+        seed(`${A}/staff/s7`, { id: 's7', name: 'เอ', phone: '0811112222', role: 'technician', active: true, line_user_id: LINE });
+        const ask = await session();
+        expect((ask.body.places as { name: string }[]).map(p => p.name).sort()).toEqual(['หลังโกดัง', 'เขาน้อย'].sort());
+        expect((await session(LINE, 'o1~bA')).body.session).toMatchObject({ building_name: 'เขาน้อย', several_places: true });
+        const jobs = await call(portal, { action: 'overview', token: tokenOf(await issuePortalLink(LINE)) });
+        expect(jobs.body.cleaning[0].dorm_name).toBe('หลังโกดัง');
+    });
+
+    it('asks which property when the person works at more than one', async () => {
         seed(`${A}/staff/s7`, { id: 's7', name: 'เอ', phone: '0811112222', role: 'housekeeping', active: true, line_user_id: LINE });
         const ask = await session();
         expect(ask.body.token).toBeUndefined();
@@ -161,11 +232,11 @@ describe('staff portal', () => {
         expect(read(`${B}/cleaning_images/c1__done`)?.data).toBe(photo);
     });
 
-    it('tells the page who may open the meter page', async () => {
+    it('offers meters to everyone on the team', async () => {
         const token = tokenOf(await issuePortalLink(LINE));
         expect((await call(portal, { action: 'overview', token })).body).toMatchObject({ can_meter: true, roles: ['technician', 'housekeeping'] });
         const other = tokenOf(await issuePortalLink(OTHER_LINE));
-        expect((await call(portal, { action: 'overview', token: other })).body).toMatchObject({ can_meter: false, roles: ['technician'] });
+        expect((await call(portal, { action: 'overview', token: other })).body).toMatchObject({ can_meter: true, roles: ['technician'] });
     });
 
     it('closes the portal when the person is deactivated or unlinked, and when the link expires', async () => {
@@ -201,6 +272,18 @@ describe('a new housekeeping request reaches the housekeepers', () => {
         expect(((await call(portal, { action: 'overview', token: other })).body.cleaning as unknown[])).toEqual([]);
         expect((await call(portal, { action: 'cleaning_update', token: other, job: 'o2~bB~c9', status: 'in_progress' })).statusCode).toBe(404);
         expect(read(`${B}/cleaning/c9`)?.assigned_maid_id).toBeUndefined();
+    });
+
+    it('a cleaning job given to a technician shows for them, and is theirs to finish; open ones are not offered', async () => {
+        seed(`${B}/staff/s9`, { id: 's9', name: 'เอ', phone: '0811112222', role: 'technician', active: true, line_user_id: LINE });
+        seed(`${B}/cleaning/c9`, { room_number: '305', service_type: 'general', status: 'pending' });
+        const token = tokenOf(await issuePortalLink(LINE));
+        const keys = async () => ((await call(portal, { action: 'overview', token })).body.cleaning as { key: string }[]).map(c => c.key);
+        expect(await keys()).toEqual(['o2~bB~c1']);
+        expect((await call(portal, { action: 'cleaning_update', token, job: 'o2~bB~c9', status: 'in_progress' })).statusCode).toBe(404);
+        expect((await call(portal, { action: 'cleaning_update', token, job: 'o2~bB~c1', status: 'completed' })).statusCode).toBe(200);
+        expect(await keys()).toEqual([]);
+        expect((await call(portal, { action: 'overview', token })).body.done).toEqual([expect.objectContaining({ key: 'o2~bB~c1', room_number: '201', dorm_name: 'หอ B' })]);
     });
 
     it('finishing a job tells the people who manage jobs', async () => {
