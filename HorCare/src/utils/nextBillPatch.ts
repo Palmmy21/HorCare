@@ -3,11 +3,14 @@
 import type { CommonFee, DormConfig, MonthlyBill, Room } from '../types';
 import { calculateFullBill, elecFlatFields, getEffectiveRates, rentForRecalc, roomFees } from './calculations';
 import { adjustmentsTotal } from '../shared/billAdjustments';
+import { isReadingOnly, readingFollows } from '../shared/meterReading';
 
 /** Next month's bill recalculated from `bill`'s closing readings as its opening readings (its own closing readings unchanged). */
 export function nextBillPatch(
     bill: MonthlyBill, nextMonthBill: MonthlyBill, room: Room, nextMonth: string, config: DormConfig, commonFees: CommonFee[],
 ): Partial<MonthlyBill> {
+    // a vacant room's reading is never priced
+    if (isReadingOnly(nextMonthBill)) return { ...readingFollows(bill, nextMonthBill), updated_at: new Date().toISOString() };
     // a rent-only bill has no meter charges: only its opening readings follow
     if (nextMonthBill.rent_only) return { prev_elec: bill.curr_elec, prev_water: bill.curr_water };
     const effectiveRent = rentForRecalc(['semester', 'yearly', 'daily'].includes(room.rent_type) ? 0 : (room.rent_amount ?? config.room_rent), nextMonthBill);

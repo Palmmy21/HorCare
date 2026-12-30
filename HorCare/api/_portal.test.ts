@@ -32,6 +32,7 @@ beforeEach(() => {
     seed(`${B}/tenants/r1`, { full_name: 'สมชาย', phone: '0811111111', id_card_number: '1234567890123', birthdate: '1990-01-01', deposit_note: 'internal' });
     seed(`${B}/tenants/r2`, { full_name: 'สมหญิง', phone: '0822222222' });
     seed(`${B}/bills/b1`, { id: 'b1', room_id: 'r1', month: '2026-10', total_bill: 4000 });
+    seed(`${B}/bills/b1r`, { id: 'b1r', room_id: 'r1', month: '2026-09', total_bill: 0, is_saved: false }); // read while the room was empty: not the tenant's
     seed(`${B}/bills/b2`, { id: 'b2', room_id: 'r2', month: '2026-10', total_bill: 9999 });
     seed(`${B}/fines/f2`, { id: 'f2', room_id: 'r2', amount: 100 });
     for (const [uid, role] of [['desk', 'front_desk'], ['tech', 'technician']] as const)

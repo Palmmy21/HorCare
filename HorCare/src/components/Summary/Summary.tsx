@@ -33,11 +33,17 @@ import BillSendStatusPanel, { SendStateBadge, type SendFilter } from './BillSend
 import { billSendState, billingWayOf, lastTryFailed, MISSING_STATES, NO_BILL_HINT, summarizeSendStates, type BillSendState } from '../../shared/billSendStatus';
 import { unitHasMeters } from '../../shared/unitCategory';
 import { useRoomOccupancy } from '../../hooks/useRoomOccupancy';
+import { useMonthTenancy } from '../../hooks/useMonthTenancy';
+import { decideTenancy } from '../../shared/monthTenancy';
+import { collectionStyleOf } from '../../utils/workspaceTerminology';
+import VacantBills from './VacantBills';
 import jsPDF from 'jspdf';
 import { toPng } from 'html-to-image';
 
 interface SummaryProps {
     bills: MonthlyBill[];
+    /** Vacant rooms' meter readings (shared/meterReading.ts): shown as usage, never as money. */
+    readings?: MonthlyBill[];
     rooms: Room[];
     config: DormConfig;
     currentMonth: string;
@@ -66,12 +72,19 @@ interface SummaryProps {
     unitName?: string;
     /** What this account may read to tell an empty room (no bill needed) from one still waiting; off = no room counts as empty. */
     occupancyAccess?: { leasing: boolean; tenants: boolean };
+    /** Open the meter page at one room; omitted when this account does not record meters. */
+    onRecordRoom?: (room: Room) => void;
+    /** May turn the bill of an empty room into a reading only (whoever may edit bills). */
+    canClearBills?: boolean;
     /** The owner: may set the day bills go out by themselves. */
     canSetAutoBills?: boolean;
 }
 
+const NO_READINGS: MonthlyBill[] = [];
+
 export default function Summary({
     bills,
+    readings = NO_READINGS,
     rooms,
     config,
     currentMonth,
@@ -89,6 +102,8 @@ export default function Summary({
     onCreateRentBills,
     unitName = 'ห้อง',
     occupancyAccess = { leasing: false, tenants: false },
+    onRecordRoom,
+    canClearBills = false,
     canSetAutoBills = false,
 }: SummaryProps) {
     const [editingBillId, setEditingBillId] = useState<string | null>(null);
@@ -125,7 +140,8 @@ export default function Summary({
     const payTo = activeAccounts.find(a => a.is_default) ?? activeAccounts[0] ?? null;
 
     const monthBills = bills.filter(b => b.month === currentMonth);
-    const isLocked = monthBills.some(b => b.is_locked);
+    const monthReadings = readings.filter(b => b.month === currentMonth);
+    const isLocked = monthBills.some(b => b.is_locked) || monthReadings.some(b => b.is_locked);
 
     // Count rooms in this month's bills that have no LINE user linked
     const unlinkedLineCount = monthBills.filter(bill => {
@@ -141,10 +157,34 @@ export default function Summary({
         leasing: someWithoutBill && occupancyAccess.leasing,
         tenants: someWithoutBill && occupancyAccess.tenants,
     });
+    // Which rooms had a tenant this month: a bill on an empty room, or an empty room's reading that now needs a bill
+    const tenancy = useMonthTenancy(uid, buildingId, currentMonth, activeRooms.length > 0 && collectionStyleOf(config) === 'monthly');
+    const tenancyOf = (roomId: string) => {
+        if (tenancy.status !== 'ready') return null;
+        const previous = [...bills, ...readings].filter(b => b.room_id === roomId && b.month < currentMonth).sort((a, b) => b.month.localeCompare(a.month))[0];
+        return decideTenancy(tenancy.rooms[roomId], { keepsTenants: tenancy.keepsTenants, previous });
+    };
+    // offered for turning into a reading only: billed, not paid, and the records show no tenant (or do not say)
+    const vacantBills = isLocked ? [] : monthBills.filter(b => {
+        if (b.is_locked || b.payment_status === 'paid' || b.payment_status === 'pending') return false;
+        if (!activeRooms.some(r => r.id === b.room_id)) return false;
+        const d = tenancyOf(b.room_id);
+        return !!d && d.mode !== 'tenant' && d.why !== 'unchecked';
+    }).map(bill => { const d = tenancyOf(bill.room_id)!; return { bill, why: d.why, sure: d.mode === 'vacant' }; });
     const sendRows = useMemo(() => {
         const out = new Map<string, { state: BillSendState; onLine: boolean; hint?: string }>();
         for (const room of activeRooms) {
             const bill = monthBills.find(b => b.room_id === room.id);
+            const reading = bill ? undefined : monthReadings.find(b => b.room_id === room.id);
+            if (reading) {
+                const t = tenancy.status === 'ready' ? tenancy.rooms[room.id] : undefined;
+                const arrived = t?.state === 'tenant' && t.why !== 'line';
+                out.set(room.id, {
+                    state: arrived ? 'no_bill' : 'vacant', onLine: !!room.line_user_id,
+                    hint: arrived ? 'จดเลขไว้ตอนห้องว่าง ตอนนี้มีผู้เช่าแล้ว' : 'จดมิเตอร์แล้ว ไม่คิดเงิน',
+                });
+                continue;
+            }
             const occ = occupancy[room.id];
             // empty only on real evidence (a contract, a profile or a hand-set status) and nobody on the room's LINE
             const vacant = !room.line_user_id && occ?.status === 'vacant' && occ.source !== 'none';
@@ -161,7 +201,7 @@ export default function Summary({
             out.set(room.id, { state, onLine: !!room.line_user_id, hint });
         }
         return out;
-    }, [activeRooms, monthBills, occupancy, config]);
+    }, [activeRooms, monthBills, monthReadings, occupancy, config, tenancy]);
     const sendSummary = useMemo(() => summarizeSendStates([...sendRows.values()]), [sendRows]);
     const shownRooms = activeRooms.filter(room => {
         if (sendFilter === 'all') return true;
@@ -178,6 +218,13 @@ export default function Summary({
             </>
         );
     };
+
+    /** An empty room owes no rent, so its row shows none. */
+    const noRent = (roomId: string) => sendRows.get(roomId)?.state === 'vacant';
+    /** A tenant came after the empty room's meters were read: the bill is made from that reading on the meter page. */
+    const billFromReading = (room: Room, reading?: MonthlyBill) => reading && onRecordRoom && !isLocked && sendRows.get(room.id)?.state === 'no_bill' && (
+        <button type="button" className="btn btn-outline btn-sm" onClick={() => onRecordRoom(room)}><FileText size={14} aria-hidden /> ไปออกบิล</button>
+    );
 
     /** onlyUnsent (default): the rooms still waiting; a room that has this bill already is never sent it twice. */
     const handleSendLineBills = async (onlyUnsent = true) => {
@@ -371,7 +418,7 @@ export default function Summary({
             </div>
 
             {issuingRent && onCreateRentBills && (
-                <RentBillModal rooms={rooms} bills={bills} config={config} month={currentMonth} uid={uid} buildingId={buildingId}
+                <RentBillModal rooms={rooms} bills={[...bills, ...readings]} vacantIds={tenancy.status === 'ready' ? new Set(activeRooms.filter(r => { const d = tenancyOf(r.id); return !!d && d.mode !== 'tenant'; }).map(r => r.id)) : undefined} config={config} month={currentMonth} uid={uid} buildingId={buildingId}
                     unitName={unitName} onCreate={onCreateRentBills} onClose={() => setIssuingRent(false)} />
             )}
 
@@ -513,7 +560,17 @@ export default function Summary({
                         {formatCurrency(stats.totalRevenue)}
                     </div>
                 </div>
+                {monthReadings.length > 0 && (
+                    <p className="form-hint" style={{ marginTop: '0.375rem' }}>
+                        ยอดนี้นับเฉพาะ{unitName}ที่ออกบิล {monthBills.length} {unitName} · {unitName}ว่างจดมิเตอร์แล้ว {monthReadings.length} {unitName} ไม่นับในยอด
+                    </p>
+                )}
             </div>
+
+            {vacantBills.length > 0 && uid && buildingId && (
+                <VacantBills key={`${buildingId}:${currentMonth}`} rows={vacantBills} unitName={unitName} canClear={canClearBills}
+                    ownerUid={uid} buildingId={buildingId} month={currentMonth} onDone={tenancy.reload} />
+            )}
 
             {activeRooms.length > 0 && (
                 <BillSendStatusPanel
@@ -540,7 +597,7 @@ export default function Summary({
                     <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><ClipboardList size={18} /> รายการบิลทั้งหมด</span>
                 </div>
 
-                {monthBills.length === 0 ? (
+                {monthBills.length + monthReadings.length === 0 ? (
                     <div className="empty-state">
                         <FileText size={48} />
                         <h3>ยังไม่มีข้อมูลบิล</h3>
@@ -577,6 +634,7 @@ export default function Summary({
                                     {shownRooms.map(room => {
                                         const bill = monthBills.find(b => b.room_id === room.id);
                                         const hasBill = !!bill;
+                                        const reading = hasBill ? undefined : monthReadings.find(b => b.room_id === room.id);
                                         return (
                                         <tr key={room.id}>
                                             <td className="mono font-bold">{room.room_number}</td>
@@ -588,7 +646,7 @@ export default function Summary({
                                                             {formatCurrency(bill.elec_bill)}
                                                         </div>
                                                     </>
-                                                ) : <div className="text-muted">-</div>}
+                                                ) : <div className="text-muted mono">{reading ? `${reading.elec_units} หน่วย` : '-'}</div>}
                                             </td>
                                             <td className="text-center">
                                                 {hasBill && !bill.rent_only ? (
@@ -604,10 +662,10 @@ export default function Summary({
                                                             {formatCurrency(bill.water_bill)}
                                                         </div>
                                                     </>
-                                                ) : <div className="text-muted">-</div>}
+                                                ) : <div className="text-muted mono">{reading ? `${reading.water_units} หน่วย` : '-'}</div>}
                                             </td>
                                             <td className="text-right mono">
-                                                {formatCurrency(hasBill ? bill.room_rent : rentOnMeterBill(config, room))}
+                                                {hasBill ? formatCurrency(bill.room_rent) : noRent(room.id) ? <span className="text-muted">-</span> : formatCurrency(rentOnMeterBill(config, room))}
                                             </td>
                                             <td className="text-right mono">
                                                 {hasBill && bill.common_fee ? (
@@ -634,7 +692,7 @@ export default function Summary({
                                                         {sendCell(room.id)}
                                                     </div>
                                                 ) : (
-                                                    <div className="flex flex-col gap-1 items-center">{sendCell(room.id)}</div>
+                                                    <div className="flex flex-col gap-1 items-center">{sendCell(room.id)}{billFromReading(room, reading)}</div>
                                                 )}
                                             </td>
                                             <td className="text-center">
@@ -702,6 +760,7 @@ export default function Summary({
                             {shownRooms.map(room => {
                                 const bill = monthBills.find(b => b.room_id === room.id);
                                 const hasBill = !!bill;
+                                const reading = hasBill ? undefined : monthReadings.find(b => b.room_id === room.id);
                                 return (
                                 <div key={room.id} className="summary-bill-card">
                                     <div className="summary-bill-card-header">
@@ -720,15 +779,15 @@ export default function Summary({
                                     <div className="summary-bill-card-body">
                                         <div className="summary-bill-card-row">
                                             <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Zap size={14} color="#E8740C" /> ไฟฟ้า</span>
-                                            <span className="mono">{hasBill && !bill.rent_only ? `${bill.elec_units} หน่วย = ${formatCurrency(bill.elec_bill)}` : '-'}</span>
+                                            <span className="mono">{hasBill && !bill.rent_only ? `${bill.elec_units} หน่วย = ${formatCurrency(bill.elec_bill)}` : reading ? `${reading.elec_units} หน่วย` : '-'}</span>
                                         </div>
                                         <div className="summary-bill-card-row">
                                             <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Droplets size={14} color="#0A6CC2" /> น้ำประปา</span>
-                                            <span className="mono">{hasBill && !bill.rent_only ? `${bill.water_units} หน่วย = ${formatCurrency(bill.water_bill)}` : '-'}</span>
+                                            <span className="mono">{hasBill && !bill.rent_only ? `${bill.water_units} หน่วย = ${formatCurrency(bill.water_bill)}` : reading ? `${reading.water_units} หน่วย` : '-'}</span>
                                         </div>
                                         <div className="summary-bill-card-row">
                                             <span style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Home size={14} color="#15803D" /> ค่าห้อง</span>
-                                            <span className="mono">{formatCurrency(hasBill ? bill.room_rent : rentOnMeterBill(config, room))}</span>
+                                            <span className="mono">{hasBill ? formatCurrency(bill.room_rent) : noRent(room.id) ? '-' : formatCurrency(rentOnMeterBill(config, room))}</span>
                                         </div>
                                         {hasBill && bill.common_fee ? (
                                             <div className="summary-bill-card-row">
@@ -750,6 +809,7 @@ export default function Summary({
                                                 {hasBill ? formatCurrency(bill.total_bill) : '-'}
                                             </span>
                                         </div>
+                                        {billFromReading(room, reading)}
                                         <div className="summary-bill-card-actions">
                                             <button
                                                 className="btn btn-outline btn-sm"

@@ -240,7 +240,7 @@ export default function MeterBatchModal({ ownerUid, buildingId, rooms, monthLabe
             const learn = serialsToLearn(after, rooms);
             await Promise.all(learn.map(l => updateDoc(doc(db, `users/${ownerUid}/buildings/${buildingId}/rooms/${l.roomId}`), { [l.field]: l.serial || null })
                 .catch(() => undefined)));
-            const parts = [r.bills > 0 && `บันทึกบิล ${r.bills} ห้อง`, r.drafts > 0 && `เก็บเป็นร่าง ${r.drafts} ห้อง (รอค่าอีกชนิด)`].filter(Boolean);
+            const parts = [r.bills > 0 && `บันทึกแล้ว ${r.bills} ห้อง`, r.drafts > 0 && `เก็บเป็นร่าง ${r.drafts} ห้อง (รอค่าอีกชนิด หรือรอเลือกว่ามีผู้เช่าไหม)`].filter(Boolean);
             toast.success(`${auto ? 'บันทึกอัตโนมัติ: ' : ''}${parts.join(' · ') || 'บันทึกแล้ว'}`);
             if (r.failed.length > 0) toast.error(`บันทึกไม่สำเร็จ ${r.failed.length} ห้อง`);
         } catch {

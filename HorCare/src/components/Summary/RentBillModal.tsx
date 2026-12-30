@@ -9,7 +9,10 @@ import { prorateRent, proratedAmount } from '../../shared/prorate';
 
 interface Props {
     rooms: Room[];
+    /** The month's bills and vacant rooms' meter readings: neither gets a rent bill on top. */
     bills: MonthlyBill[];
+    /** Rooms the records show no tenant for this month: listed, not ticked. */
+    vacantIds?: Set<string>;
     config: DormConfig;
     month: string;
     uid?: string;
@@ -24,7 +27,7 @@ interface Props {
  * rent + the room's fees for every chosen unit that has no bill yet. They then go out like any bill (ส่ง LINE),
  * show in the tenant portal, can be paid in parts, and are reminded / fined when late.
  */
-export default function RentBillModal({ rooms, bills, config, month, uid, buildingId, unitName, onCreate, onClose }: Props) {
+export default function RentBillModal({ rooms, bills, vacantIds, config, month, uid, buildingId, unitName, onCreate, onClose }: Props) {
     const stays = useTenantStays(config.prorate_rent ? uid : null, buildingId);
     const billed = useMemo(() => new Set(bills.filter(b => b.month === month).map(b => b.room_id)), [bills, month]);
     const rows = useMemo(() => rooms
@@ -35,14 +38,14 @@ export default function RentBillModal({ rooms, bills, config, month, uid, buildi
             const prorate = config.prorate_rent ? prorateRent(full, month, stays[room.id]) : null;
             return { room, full, prorate, rent: proratedAmount(full, prorate) };
         }), [rooms, billed, config, month, stays]);
-    const [chosen, setChosen] = useState<Set<string> | null>(null); // null = all
-    const isChosen = (id: string) => (chosen ? chosen.has(id) : true);
+    const [chosen, setChosen] = useState<Set<string> | null>(null); // null = every room with a tenant
+    const isChosen = (id: string) => (chosen ? chosen.has(id) : !vacantIds?.has(id));
     const picked = rows.filter(r => isChosen(r.room.id));
     const total = picked.reduce((s, r) => s + r.rent, 0);
     const [busy, setBusy] = useState(false);
 
     const toggle = (id: string) => setChosen(prev => {
-        const next = new Set(prev ?? rows.map(r => r.room.id));
+        const next = new Set(prev ?? rows.map(r => r.room.id).filter(id => !vacantIds?.has(id)));
         if (next.has(id)) next.delete(id); else next.add(id);
         return next;
     });
@@ -76,7 +79,7 @@ export default function RentBillModal({ rooms, bills, config, month, uid, buildi
                     ) : (
                         <>
                             <label className="rb-all">
-                                <input type="checkbox" checked={picked.length === rows.length} onChange={e => setChosen(e.target.checked ? null : new Set())} />
+                                <input type="checkbox" checked={picked.length === rows.length} onChange={e => setChosen(e.target.checked ? new Set(rows.map(r => r.room.id)) : new Set())} />
                                 เลือกทั้งหมด ({rows.length} {unitName})
                             </label>
                             <ul className="rb-list">
@@ -85,6 +88,7 @@ export default function RentBillModal({ rooms, bills, config, month, uid, buildi
                                         <label>
                                             <input type="checkbox" checked={isChosen(r.room.id)} onChange={() => toggle(r.room.id)} />
                                             <span className="rb-no">{r.room.room_number}</span>
+                                            {vacantIds?.has(r.room.id) && <span className="badge send-state send-state-muted">ไม่มีผู้เช่า</span>}
                                             {r.prorate && <span className="rent-prorate-note">คิด {r.prorate.days}/{r.prorate.days_in_month} วัน</span>}
                                             <span className="rb-rent mono">{formatCurrency(r.rent)}</span>
                                         </label>

@@ -9,6 +9,10 @@ import {
 import MeterPhotoReader, { type MeterReadResult } from './MeterPhotoReader';
 import MeterBatchModal, { type BatchSaveResult } from './MeterBatchModal';
 import MeterRatesCard, { type SaveRates } from './MeterRatesCard';
+import { VacancyAskModal, VacancyLine, type AskRoom } from './VacancyChoice';
+import { useMonthTenancy } from '../../hooks/useMonthTenancy';
+import { cardVacancy, type CardVacancy, type RoomMode } from '../../shared/monthTenancy';
+import { isReadingOnly, isRecorded, readingDoc } from '../../shared/meterReading';
 import { logActivity } from '../../utils/auditLog';
 import type { RoomMeterContext, RoomReadings } from '../../utils/meterBatch';
 import type { Room, DormConfig, MonthlyBill, CommonFee, RentProrate } from '../../types';
@@ -45,6 +49,10 @@ interface MeterRecordingProps {
     /** Saves rates and per-room billing modes through /api/rates (owner, staff with property.update, housekeepers). Omit to show rates read-only. */
     onSaveRates?: SaveRates;
     unitName?: string;
+    /** The property's owner, also in a housekeeper's session: whose rooms to ask "is it empty?" about. */
+    propertyOwnerUid?: string;
+    /** Room to show first (search box), when the page is opened from another one. */
+    initialSearch?: string;
 }
 
 interface RoomRecordingState {
@@ -119,7 +127,9 @@ export default function MeterRecording({
     ownerUid,
     photoOwnerUid,
     onSaveRates,
-    unitName,
+    unitName = 'ห้อง',
+    propertyOwnerUid,
+    initialSearch = '',
 }: MeterRecordingProps) {
     const [showBatch, setShowBatch] = useState(false);
     // Electricity and water are recorded on separate tabs — one meter type per walk-through
@@ -129,12 +139,12 @@ export default function MeterRecording({
         try { localStorage.setItem(METER_TAB_KEY, tab); } catch { /* best-effort */ }
     };
     const [recordingState, setRecordingState] = useState<Record<string, RoomRecordingState>>({});
-    const [searchQuery, setSearchQuery] = useState('');
+    const [searchQuery, setSearchQuery] = useState(initialSearch);
     const [filterStatus, setFilterStatus] = useState<'all' | 'saved' | 'unsaved'>('all');
     const [savingRooms, setSavingRooms] = useState<Record<string, boolean>>({});
     const [saveErrors, setSaveErrors] = useState<Record<string, string>>({});
     const [importResult, setImportResult] = useState<{ updated: number; skipped: string[] } | null>(null);
-    const [bulkProgress, setBulkProgress] = useState<{ current: number; total: number; roomNumber: string; done: boolean; failed: number } | null>(null);
+    const [bulkProgress, setBulkProgress] = useState<{ current: number; total: number; roomNumber: string; done: boolean; failed: number; vacant: number } | null>(null);
     const [modalIn, setModalIn] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
     /** roomId ของห้องที่กำลังเปิด MeterPhotoReader modal */
@@ -161,6 +171,58 @@ export default function MeterRecording({
         const full = rentOnMeterBill(config, room);
         const prorate = config.prorate_rent ? prorateRent(full, currentMonth, stays[room.id]) : null;
         return { rent: proratedAmount(full, prorate), prorate };
+    };
+
+    // ── Empty rooms: their meters are read too, but nobody is billed (shared/monthTenancy.ts, shared/meterReading.ts) ──
+    // Only where the meter bill carries the rent. Markets and hotels collect rent apart and their stalls / rooms change
+    // hands by the day, so a month's "tenant" means nothing there: their meter bills stay as they were.
+    const tenancyApplies = collectionStyleOf(config) === 'monthly' && !!propertyOwnerUid;
+    const tenancy = useMonthTenancy(propertyOwnerUid, buildingId, currentMonth, tenancyApplies);
+    // what the person answered this visit, per month and room; once saved, the month's document says it
+    const [picked, setPicked] = useState<Record<string, RoomMode>>({});
+    const pickKey = (roomId: string) => `${currentMonth}:${roomId}`;
+    const [asking, setAsking] = useState<{ rooms: AskRoom[]; others: number } | null>(null);
+
+    /** Bill, reading only, or ask. null while the records are still being read. */
+    const vacancyOf = (room: Room, answers: Record<string, RoomMode> = picked): CardVacancy | null => {
+        return cardVacancy({
+            applies: tenancyApplies, status: tenancy.status, tenancy: tenancy.rooms[room.id], keepsTenants: tenancy.keepsTenants,
+            existing: getBillForRoom(room.id, currentMonth), previous: getPreviousBill(room.id, currentMonth), answer: answers[pickKey(room.id)],
+        });
+    };
+
+    /** The document to save: the month's bill, or for an empty room its reading. */
+    const monthDoc = (room: Room, r: { prevElec: number; currElec: number; prevWater: number; currWater: number }, mode: RoomMode): MonthlyBill => {
+        const now = new Date().toISOString();
+        if (mode === 'vacant') return readingDoc(room, currentMonth, r, now);
+        const { rent, prorate } = rentFor(room);
+        const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
+        const calc = calculateFullBill(r.prevElec, r.currElec, r.prevWater, r.currWater, config, rent, room.tenant_count, electricityRate, waterConfig,
+            roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
+        return {
+            id: `bill_${room.id}_${currentMonth}`, room_id: room.id, room_number: room.room_number, month: currentMonth,
+            prev_elec: r.prevElec, curr_elec: r.currElec, elec_units: calc.elec_units, elec_bill: calc.elec_bill,
+            ...elecFlatFields(calc, getBillForRoom(room.id, currentMonth)),
+            prev_water: r.prevWater, curr_water: r.currWater, water_units: calc.water_units, water_bill: calc.water_bill,
+            water_flat_amount: calc.water_flat_amount, water_excess_units: calc.water_excess_units, water_excess_amount: calc.water_excess_amount,
+            common_fee: calc.common_fee, applied_common_fees: calc.applied_common_fees,
+            room_rent: rent, ...(prorate ? { rent_prorate: prorate } : {}), total_bill: calc.total_bill,
+            is_saved: true, is_locked: false, is_notified: false, created_at: now, updated_at: now,
+        };
+    };
+    /** A room already billed is saved as a bill again; otherwise what the card shows. 'ask' = not decided yet. */
+    const saveModeOf = (room: Room, answers: Record<string, RoomMode> = picked): RoomMode | 'ask' => {
+        const v = vacancyOf(room, answers);
+        return !v ? 'ask' : v.billed ? 'tenant' : v.mode;
+    };
+    /** Saved as it is shown: a reading whose room was just switched to "has a tenant" still needs its bill. */
+    const isDone = (room: Room) => !!recordingState[room.id]?.isSaved
+        && !(isReadingOnly(getBillForRoom(room.id, currentMonth)) && picked[pickKey(room.id)] === 'tenant');
+    const saveErrorText = (err: unknown) => {
+        const code = err instanceof Error ? err.message : '';
+        if (code === 'bill_exists') return `${unitName}นี้มีบิลเดือนนี้แล้ว รีเฟรชหน้าแล้วลองใหม่`;
+        if (code === 'bill_locked') return 'เดือนนี้ปิดยอดแล้ว';
+        return code || 'บันทึกไม่สำเร็จ';
     };
 
     // Drop drafts older than ~3 months so localStorage doesn't accumulate forever
@@ -200,7 +262,7 @@ export default function MeterRecording({
                     prevWater: existingBill.prev_water.toString(),
                     currElec: existingBill.curr_elec === 0 ? '' : existingBill.curr_elec.toString(),
                     currWater: existingBill.curr_water === 0 ? '' : existingBill.curr_water.toString(),
-                    isSaved: existingBill.is_saved,
+                    isSaved: isRecorded(existingBill),
                     isLocked: existingBill.is_locked
                 };
             } else {
@@ -254,63 +316,19 @@ export default function MeterRecording({
         }));
     };
 
-    const handleSave = async (roomId: string) => {
+    /** `fromReading` = make the bill from the empty room's reading as it was saved (the "ออกบิลห้องนี้" button), not from what is being typed. */
+    const handleSave = async (roomId: string, fromReading?: MonthlyBill) => {
         const state = recordingState[roomId];
         const room = rooms.find(r => r.id === roomId);
         if (!state || !room) return;
-
-        const prevElec = parseInt(state.prevElec) || 0;
-        const prevWater = parseInt(state.prevWater) || 0;
-        const currElec = parseInt(state.currElec) || 0;
-        const currWater = parseInt(state.currWater) || 0;
-
-        const { rent: effectiveRent, prorate } = rentFor(room);
-        const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
-
-        const calculation = calculateFullBill(
-            prevElec,
-            currElec,
-            prevWater,
-            currWater,
-            config,
-            effectiveRent,
-            room.tenant_count,
-            electricityRate,
-            waterConfig,
-            roomFees(commonFees, room),
-            room.common_fee_overrides,
-            currentMonth,
-            electricityConfig
-        );
-
-        const bill: MonthlyBill = {
-            id: `bill_${roomId}_${currentMonth}`,
-            room_id: roomId,
-            room_number: room.room_number,
-            month: currentMonth,
-            prev_elec: prevElec,
-            curr_elec: currElec,
-            elec_units: calculation.elec_units,
-            elec_bill: calculation.elec_bill,
-            ...elecFlatFields(calculation, getBillForRoom(roomId, currentMonth)),
-            prev_water: prevWater,
-            curr_water: currWater,
-            water_units: calculation.water_units,
-            water_bill: calculation.water_bill,
-            water_flat_amount: calculation.water_flat_amount,
-            water_excess_units: calculation.water_excess_units,
-            water_excess_amount: calculation.water_excess_amount,
-            common_fee: calculation.common_fee,
-            applied_common_fees: calculation.applied_common_fees,
-            room_rent: effectiveRent,
-            ...(prorate ? { rent_prorate: prorate } : {}),
-            total_bill: calculation.total_bill,
-            is_saved: true,
-            is_locked: false,
-            is_notified: false,
-            created_at: new Date().toISOString(),
-            updated_at: new Date().toISOString()
-        };
+        const mode = fromReading ? 'tenant' : saveModeOf(room);
+        if (mode === 'ask') return;
+        const bill = monthDoc(room, fromReading ? {
+            prevElec: fromReading.prev_elec, currElec: fromReading.curr_elec, prevWater: fromReading.prev_water, currWater: fromReading.curr_water,
+        } : {
+            prevElec: parseInt(state.prevElec) || 0, currElec: parseInt(state.currElec) || 0,
+            prevWater: parseInt(state.prevWater) || 0, currWater: parseInt(state.currWater) || 0,
+        }, mode);
 
         // แสดง loading
         setSavingRooms(prev => ({ ...prev, [roomId]: true }));
@@ -325,19 +343,20 @@ export default function MeterRecording({
             }));
         } catch (err) {
             console.error('บันทึกบิลล้มเหลว:', err);
-            const msg = err instanceof Error ? err.message : 'บันทึกไม่สำเร็จ';
-            setSaveErrors(prev => ({ ...prev, [roomId]: msg }));
+            setSaveErrors(prev => ({ ...prev, [roomId]: saveErrorText(err) }));
         } finally {
             setSavingRooms(prev => ({ ...prev, [roomId]: false }));
         }
     };
 
     // ── Save all rooms at once ─────────────────────────────────────────────────
-    const handleSaveAll = async () => {
+    /** `answers` = what the person just chose in the question below; without it, rooms still undecided are asked about first. */
+    const handleSaveAll = async (answers?: Record<string, RoomMode>) => {
+        const chosen = answers ? { ...picked, ...answers } : picked;
         const activeRooms = rooms.filter(r => r.is_active);
-        const pending = activeRooms.filter(room => {
+        const ready = activeRooms.filter(room => {
             const state = recordingState[room.id];
-            if (!state || state.isSaved || state.isLocked) return false;
+            if (!state || isDone(room) || state.isLocked) return false;
             const prevElec = parseInt(state.prevElec) || 0;
             const prevWater = parseInt(state.prevWater) || 0;
             const currElec = parseInt(state.currElec) || 0;
@@ -346,55 +365,41 @@ export default function MeterRecording({
                 validateReading(prevElec, currElec).valid && validateReading(prevWater, currWater).valid;
         });
 
+        const pending = ready.filter(room => saveModeOf(room, chosen) !== 'ask');
+        const undecided = ready.filter(room => saveModeOf(room, chosen) === 'ask');
+        if (undecided.length > 0 && !answers) {
+            if (tenancy.status === 'loading') return; // the button waits for it too
+            setAsking({ others: pending.length, rooms: undecided.map(r => ({ id: r.id, room_number: r.room_number, why: vacancyOf(r, chosen)?.why ?? 'none' })) });
+            return;
+        }
+        setAsking(null);
+        if (answers) setPicked(chosen);
         if (pending.length === 0) return;
 
-        flushSync(() => setBulkProgress({ current: 0, total: pending.length, roomNumber: '', done: false, failed: 0 }));
-        let failed = 0;
+        flushSync(() => setBulkProgress({ current: 0, total: pending.length, roomNumber: '', done: false, failed: 0, vacant: 0 }));
+        let failed = 0, vacant = 0;
 
         for (let i = 0; i < pending.length; i++) {
             const room = pending[i];
-            flushSync(() => setBulkProgress({ current: i + 1, total: pending.length, roomNumber: room.room_number, done: false, failed }));
+            flushSync(() => setBulkProgress({ current: i + 1, total: pending.length, roomNumber: room.room_number, done: false, failed, vacant }));
 
             const state = recordingState[room.id];
-            const prevElec = parseInt(state.prevElec) || 0;
-            const prevWater = parseInt(state.prevWater) || 0;
-            const currElec = parseInt(state.currElec) || 0;
-            const currWater = parseInt(state.currWater) || 0;
-            const { rent: effectiveRent, prorate } = rentFor(room);
-            const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
-            const calculation = calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRent, room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
-            const bill: MonthlyBill = {
-                id: `bill_${room.id}_${currentMonth}`,
-                room_id: room.id,
-                room_number: room.room_number,
-                month: currentMonth,
-                prev_elec: prevElec, curr_elec: currElec,
-                elec_units: calculation.elec_units, elec_bill: calculation.elec_bill,
-            ...elecFlatFields(calculation, getBillForRoom(room.id, currentMonth)),
-                prev_water: prevWater, curr_water: currWater,
-                water_units: calculation.water_units, water_bill: calculation.water_bill,
-                water_flat_amount: calculation.water_flat_amount,
-                water_excess_units: calculation.water_excess_units,
-                water_excess_amount: calculation.water_excess_amount,
-                common_fee: calculation.common_fee,
-                applied_common_fees: calculation.applied_common_fees,
-                room_rent: effectiveRent,
-                ...(prorate ? { rent_prorate: prorate } : {}),
-                total_bill: calculation.total_bill,
-                is_saved: true, is_locked: false, is_notified: false,
-                created_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-            };
+            const mode = saveModeOf(room, chosen) === 'vacant' ? 'vacant' : 'tenant';
+            const bill = monthDoc(room, {
+                prevElec: parseInt(state.prevElec) || 0, currElec: parseInt(state.currElec) || 0,
+                prevWater: parseInt(state.prevWater) || 0, currWater: parseInt(state.currWater) || 0,
+            }, mode);
             try {
                 await onSaveBill(bill);
                 removeDraft(draftKey, room.id);
                 setRecordingState(prev => ({ ...prev, [room.id]: { ...prev[room.id], isSaved: true } }));
+                if (mode === 'vacant') vacant++;
             } catch {
                 failed++;
             }
         }
 
-        flushSync(() => setBulkProgress(prev => prev ? { ...prev, done: true, failed } : null));
+        flushSync(() => setBulkProgress(prev => prev ? { ...prev, done: true, failed, vacant } : null));
     };
 
     // ── AI batch reading ───────────────────────────────────────────────────────
@@ -434,28 +439,16 @@ export default function MeterRecording({
                 && validateReading(prevElec, parseInt(currElec)).valid
                 && validateReading(prevWater, parseInt(currWater)).valid;
 
-            if (!complete) {
+            const mode = saveModeOf(room);
+            // both readings, but nobody has said yet whether the room is empty: kept in the form like a missing reading
+            if (!complete || mode === 'ask') {
                 setRecordingState(prev => ({ ...prev, [r.roomId]: next }));
                 result.drafts++;
                 savedRooms.push(room.room_number);
                 continue;
             }
 
-            const { rent: effectiveRent, prorate } = rentFor(room);
-            const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
-            const calc = calculateFullBill(prevElec, parseInt(currElec), prevWater, parseInt(currWater), config, effectiveRent,
-                room.tenant_count, electricityRate, waterConfig, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
-            const now = new Date().toISOString();
-            const bill: MonthlyBill = {
-                id: `bill_${room.id}_${currentMonth}`, room_id: room.id, room_number: room.room_number, month: currentMonth,
-                prev_elec: prevElec, curr_elec: parseInt(currElec), elec_units: calc.elec_units, elec_bill: calc.elec_bill,
-                ...elecFlatFields(calc, getBillForRoom(room.id, currentMonth)),
-                prev_water: prevWater, curr_water: parseInt(currWater), water_units: calc.water_units, water_bill: calc.water_bill,
-                water_flat_amount: calc.water_flat_amount, water_excess_units: calc.water_excess_units,
-                water_excess_amount: calc.water_excess_amount, common_fee: calc.common_fee,
-                applied_common_fees: calc.applied_common_fees, room_rent: effectiveRent, ...(prorate ? { rent_prorate: prorate } : {}), total_bill: calc.total_bill,
-                is_saved: true, is_locked: false, is_notified: false, created_at: now, updated_at: now,
-            };
+            const bill = monthDoc(room, { prevElec, currElec: parseInt(currElec), prevWater, currWater: parseInt(currWater) }, mode);
             try {
                 await onSaveBill(bill);
                 removeDraft(draftKey, r.roomId);
@@ -598,6 +591,7 @@ export default function MeterRecording({
 
     const renderRoomCard = (room: Room) => {
         const state = recordingState[room.id] || { prevElec: '0', prevWater: '0', currElec: '', currWater: '', isSaved: false, isLocked: false };
+        const isSaved = isDone(room);
         const isSaving = savingRooms[room.id] || false;
         const saveError = saveErrors[room.id] || '';
 
@@ -616,12 +610,16 @@ export default function MeterRecording({
         const { electricityRate: roomElecRate, waterConfig: roomWaterCfg, electricityConfig: roomElecCfg } = getEffectiveRates(room, config);
 
         // Calculate preview
-        const calculation = state.currElec && state.currWater
+        const vacancy = vacancyOf(room);
+        const readingOnly = !!vacancy && !vacancy.billed && vacancy.mode === 'vacant';
+        const undecided = !vacancy || (!vacancy.billed && vacancy.mode === 'ask');
+        const calculation = state.currElec && state.currWater && !readingOnly && !undecided
             ? calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRentPreview, room.tenant_count, roomElecRate, roomWaterCfg, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, roomElecCfg)
             : null;
 
         // prevElec/prevWater อาจเป็น '' (แทน 0) ถือว่า valid — ตรวจแค่ currElec/currWater ต้องกรอก
-        const canSave = state.currElec !== '' && state.currWater !== '' && elecValidation.valid && waterValidation.valid;
+        const readingsOk = state.currElec !== '' && state.currWater !== '' && elecValidation.valid && waterValidation.valid;
+        const canSave = readingsOk && !undecided;
 
         // Values for the meter shown on the active tab
         const isElec = meterTab === 'elec';
@@ -652,7 +650,7 @@ export default function MeterRecording({
         };
 
         return (
-            <div key={room.id} className={`room-card ${state.isSaved ? 'saved' : ''}`}>
+            <div key={room.id} className={`room-card ${isSaved ? 'saved' : ''}`}>
                 <div className="room-card-header">
                     <span className="room-number" style={{ display: 'flex', alignItems: 'center', gap: '0.25rem' }}><Home size={18} /> ห้อง {room.room_number}</span>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -667,8 +665,8 @@ export default function MeterRecording({
                                 <span>AI อ่านรูป</span>
                             </button>
                         )}
-                        <span className={`room-status ${state.isSaved ? 'saved' : 'pending'}`}>
-                            {state.isSaved ? (
+                        <span className={`room-status ${isSaved ? 'saved' : 'pending'}`}>
+                            {isSaved ? (
                                 <>
                                     <CheckCircle size={16} />
                                     บันทึกแล้ว
@@ -761,6 +759,24 @@ export default function MeterRecording({
                     )}
                 </div>
 
+                {vacancy && (!state.isLocked || (vacancy.mode === 'vacant' && !vacancy.billed)) && (
+                    <VacancyLine
+                        v={state.isLocked ? { ...vacancy, canSwitch: false, arrived: false } : vacancy}
+                        unitName={unitName}
+                        disabled={isSaving || state.isLocked}
+                        onPick={m => setPicked(p => ({ ...p, [pickKey(room.id)]: m }))}
+                        onBill={() => { setPicked(p => ({ ...p, [pickKey(room.id)]: 'tenant' })); void handleSave(room.id, getBillForRoom(room.id, currentMonth)); }}
+                    />
+                )}
+                {/* An empty room: what its meters used, shown and never billed */}
+                {readingOnly && state.currElec !== '' && state.currWater !== '' && elecValidation.valid && waterValidation.valid && (
+                    <p className={`vacancy-usage ${elecUnits + waterUnits > 0 ? 'has-usage' : ''}`}>
+                        {elecUnits + waterUnits > 0
+                            ? <>ใช้ไปตอนห้องว่าง: ไฟ <strong>{elecUnits}</strong> หน่วย น้ำ <strong>{waterUnits}</strong> หน่วย (ไม่คิดเงินผู้เช่า)</>
+                            : 'เลขไม่ขยับ ไม่มีการใช้น้ำไฟ'}
+                    </p>
+                )}
+
                 {/* Bill Preview */}
                 {calculation && (
                     <div className="bill-preview">
@@ -832,7 +848,7 @@ export default function MeterRecording({
                         <AlertTriangle size={18} />
                     </button>
                     <button
-                        className={`btn ${state.isSaved ? 'btn-success' : 'btn-primary'}`}
+                        className={`btn ${isSaved ? 'btn-success' : 'btn-primary'}`}
                         onClick={() => handleSave(room.id)}
                         disabled={!canSave || state.isLocked || isSaving}
                         style={{ flex: 1 }}
@@ -842,7 +858,7 @@ export default function MeterRecording({
                                 <span className="loading-spinner" style={{ width: 18, height: 18, borderWidth: 2 }} />
                                 กำลังบันทึก...
                             </>
-                        ) : state.isSaved ? (
+                        ) : isSaved ? (
                             <>
                                 <CheckCircle size={18} />
                                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>บันทึกแล้ว <Check size={14} /></span>
@@ -852,7 +868,8 @@ export default function MeterRecording({
                                 <Save size={18} />
                                 {!state.isLocked && otherMissing && currValue !== ''
                                     ? (isElec ? 'รอจดค่าน้ำ' : 'รอจดค่าไฟ')
-                                    : 'บันทึก'}
+                                    : readingsOk && undecided ? (vacancy ? 'เลือกก่อนว่ามีผู้เช่าไหม' : 'กำลังเช็กผู้เช่า...')
+                                    : readingOnly ? 'บันทึกเลขมิเตอร์' : 'บันทึก'}
                             </>
                         )}
                     </button>
@@ -875,7 +892,7 @@ export default function MeterRecording({
             return false;
         }
         const state = recordingState[room.id];
-        const isSaved = state?.isSaved || state?.isLocked;
+        const isSaved = isDone(room) || state?.isLocked;
         if (filterStatus === 'saved' && !isSaved) return false;
         if (filterStatus === 'unsaved' && isSaved) return false;
         return true;
@@ -931,7 +948,7 @@ export default function MeterRecording({
                     </div>
                     <div style={{ fontSize: '0.8125rem', color: 'rgba(165,180,252,0.7)', marginBottom: '1.5rem', minHeight: '1.3em' }}>
                         {bulkProgress.done
-                            ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>สำเร็จ {bulkProgress.total - bulkProgress.failed} ห้อง{bulkProgress.failed > 0 ? ` · ล้มเหลว ${bulkProgress.failed}` : <CheckCircle size={12} color="#22A35A" />}</span>
+                            ? <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>สำเร็จ {bulkProgress.total - bulkProgress.failed} {unitName}{bulkProgress.vacant > 0 ? ` (ห้องว่าง ${bulkProgress.vacant} จดเลขอย่างเดียว ไม่มีบิล)` : ''}{bulkProgress.failed > 0 ? ` · ล้มเหลว ${bulkProgress.failed}` : <CheckCircle size={12} color="#22A35A" />}</span>
                             : `ห้อง ${bulkProgress.roomNumber}`}
                     </div>
 
@@ -990,6 +1007,16 @@ export default function MeterRecording({
                 </div>
             </div>
         )}
+            {asking && (
+                <VacancyAskModal rooms={asking.rooms} others={asking.others} unitName={unitName}
+                    onSave={m => void handleSaveAll(Object.fromEntries(Object.entries(m).map(([id, v]) => [pickKey(id), v])))} onClose={() => setAsking(null)} />
+            )}
+            {tenancy.status === 'failed' && (
+                <div className="vacancy-line is-ask" role="status">
+                    <p><strong>เช็กข้อมูลผู้เช่าไม่ได้</strong> ห้องที่ยังไม่บันทึกจะถามก่อนว่ามีผู้เช่าไหม</p>
+                    <div className="vacancy-actions"><button type="button" className="btn btn-outline btn-sm" onClick={tenancy.reload}>ลองใหม่</button></div>
+                </div>
+            )}
             {showBatch && aiOwner && buildingId && (
                 <MeterBatchModal
                     ownerUid={aiOwner}
@@ -1015,13 +1042,14 @@ export default function MeterRecording({
                     {(() => {
                         const pendingCount = rooms.filter(r => r.is_active).filter(room => {
                             const state = recordingState[room.id];
-                            if (!state || state.isSaved || state.isLocked) return false;
+                            if (!state || isDone(room) || state.isLocked) return false;
                             return state.currElec !== '' && state.currWater !== '';
                         }).length;
                         return pendingCount > 0 ? (
                             <button
                                 className="btn btn-primary btn-sm"
-                                onClick={handleSaveAll}
+                                onClick={() => void handleSaveAll()}
+                                disabled={tenancy.status === 'loading'}
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700 }}
                             >
                                 <Layers size={15} /> บันทึกทั้งหมด ({pendingCount})

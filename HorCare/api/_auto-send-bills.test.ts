@@ -114,7 +114,7 @@ describe('the send day', () => {
         expect(alerts).toHaveLength(1);
     });
 
-    it('leaves out: already sent by hand, paid, slip waiting, ฿0, past due, not on LINE, not saved, closed rooms, empty rooms', async () => {
+    it('leaves out: already sent by hand, paid, slip waiting, ฿0, past due, not on LINE, not saved, closed rooms, empty rooms, meters read as empty', async () => {
         const more = (n: string, room: object, b?: object) => { seed(`${B}/rooms/r${n}`, { id: `r${n}`, room_number: n, is_active: true, line_user_id: `U${n}`, ...room }); if (b) bill(`r${n}`, b); };
         bill('r101', { is_notified: true, line_sent_at: '2026-12-27T06:00:00Z', line_sent_total: 3116 });
         bill('r102', { line_sent_at: '2026-12-27T06:00:00Z', line_sent_total: 2000 });
@@ -123,15 +123,17 @@ describe('the send day', () => {
         more('106', {}, { total_bill: 0 });
         more('107', {}, { created_at: '2026-12-02T05:00:00.000Z' });   // due 5 Dec
         more('108', { line_user_id: undefined }, {});
-        more('109', {}, { is_saved: false });
+        more('109', { line_user_id: undefined }, { is_saved: false, total_bill: 0 });   // an empty room's reading
         more('110', { is_active: false }, {});
         more('111', { line_user_id: undefined, room_status: 'occupied' });
         more('112', { line_user_id: undefined });
         seed(`${B}/tenants/r112`, { full_name: 'x', expected_move_out: '2026-12-01' });
+        more('113', { line_user_id: undefined }, { is_saved: false, total_bill: 0 });   // read as empty, and a tenant came since
+        seed(`${B}/tenants/r113`, { full_name: 'y', move_in_date: '2026-12-20' });
         setting();
         await run();
         expect(pushed).toEqual([]);
-        expect((read(SETTING)?.last_run as { rooms: object }).rooms).toEqual({ no_bill: ['103', '109', '111'], changed: ['102'], zero: ['106'], overdue: ['107'], not_linked: ['108'] });
+        expect((read(SETTING)?.last_run as { rooms: object }).rooms).toEqual({ no_bill: ['103', '111', '113'], changed: ['102'], zero: ['106'], overdue: ['107'], not_linked: ['108'] });
         expect(billOf('r108')).toMatchObject({ line_send_status: 'not_linked' });
         expect(alerts[0].title).toContain('ยังมีห้องที่ไม่ได้รับบิล');
     });

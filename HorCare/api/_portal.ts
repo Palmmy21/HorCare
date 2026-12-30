@@ -134,7 +134,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             room: { ...pick(portal.room, ROOM_FIELDS), id: portal.roomId },
             config: pick(cfg, CONFIG_FIELDS),
             profile: profile.exists ? { ...pick(profile.data() as Record<string, unknown>, PROFILE_VIEW_FIELDS), id: portal.roomId, room_id: portal.roomId } : null,
-            bills: docs(bills),
+            // a vacant room's meter reading (is_saved false) is not a bill: a tenant who moves in never sees it
+            bills: docs(bills).filter(b => (b as { is_saved?: boolean }).is_saved !== false),
             fines: docs(fines),
             maintenance: docs(maintenance),
             cleaning: docs(cleaning),

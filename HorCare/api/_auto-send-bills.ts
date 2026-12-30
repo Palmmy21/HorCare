@@ -19,6 +19,8 @@ import { autoPostSafe } from './_ledger-auto.js';
 import { billPusher, claimBill, recordMiss } from './_bill-push.js';
 import { autoBillRef, enabledAutoBills, type AutoBillDoc } from './_auto-bill-settings.js';
 import { leasingFacts } from './_listing.js';
+import { buildingTenancy } from './_room-tenancy.js';
+import { isReadingOnly } from '../src/shared/meterReading.js';
 import {
     autoBillAlert, autoBillOutcome, cycleFor, type AutoBillAttention, type AutoBillCycle, type AutoBillFacts, type AutoBillRun,
 } from '../src/shared/autoBill.js';
@@ -38,6 +40,16 @@ const RUN_LOCK_MS = 90_000;
 interface RoomDoc {
     room_number?: string; is_active?: boolean; line_user_id?: string; building_name?: string; due_day?: number | null;
     room_status?: RoomStatus; status_override?: StatusOverride | null;
+}
+
+/**
+ * Rooms whose meters were read as empty (src/shared/meterReading.ts): there is nothing to send, and nothing is said about
+ * them, unless a tenant is on file for the month by now. Those still need a bill.
+ */
+async function readAsEmpty(ownerUid: string, buildingId: string, month: string, read: Set<string>, today: string): Promise<Set<string>> {
+    if (read.size === 0) return read;
+    const { rooms } = await buildingTenancy(ownerUid, buildingId, month, today);
+    return new Set([...read].filter(id => { const t = rooms.get(id); return !(t?.state === 'tenant' && t.why !== 'line'); }));
 }
 
 /** Rooms with no bill that are empty on real evidence: the same rule as the billing screen (Summary.tsx). */
@@ -111,8 +123,11 @@ async function runBranch(s: AutoBillDoc, cycle: AutoBillCycle, before: AutoBillR
     });
 
     const withoutBill = rooms.filter(([id]) => !bills.has(id));
-    const empty = await emptyRooms(uid, bid, withoutBill, today);
-    for (const r of withoutBill) if (!empty.has(r[0])) note('no_bill', r);
+    const read = new Set(billsSnap.docs.filter(d => isReadingOnly(d.data())).map(d => String(d.data().room_id)));
+    const [empty, readEmpty] = await Promise.all([
+        emptyRooms(uid, bid, withoutBill.filter(([id]) => !read.has(id)), today), readAsEmpty(uid, bid, cycle.month, read, today),
+    ]);
+    for (const r of withoutBill) if (!empty.has(r[0]) && !readEmpty.has(r[0])) note('no_bill', r);
 
     const queue: [string, RoomDoc][] = [];
     for (const r of rooms) {

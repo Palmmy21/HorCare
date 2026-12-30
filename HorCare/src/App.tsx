@@ -193,6 +193,8 @@ function App() {
   // a room tapped on the Dashboard's room map: the Tenants page opens its profile on arrival
   const [tenantRoomToOpen, setTenantRoomToOpen] = useState<string | null>(null);
   const clearTenantRoomToOpen = useCallback(() => setTenantRoomToOpen(null), []);
+  // the meter page opened for one room (from the billing screen): its number goes in the search box
+  const [meterRoomToShow, setMeterRoomToShow] = useState<string | undefined>(undefined);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   // Sidebar categories: which groups the user left expanded (saved), plus a one-off collapse
   // of the group that holds the page they are on (only valid for that page).
@@ -543,6 +545,7 @@ function App() {
     config,
     rooms,
     bills,
+    readings,
     fines,
     commonFees,
     loading: dataLoading,
@@ -649,13 +652,15 @@ function App() {
     return activeCat ? inWing.filter(r => categoryOf(r, config?.building_type) === activeCat) : inWing;
   }, [rooms, activeWing, activeCat, config?.building_type]);
   const scopedBills = useMemo(() => (scoped ? billsInWing(bills, scopedRooms) : bills), [scoped, bills, scopedRooms]);
+  // vacant rooms' meter readings: recorded, never billed (shared/meterReading.ts)
+  const scopedReadings = useMemo(() => (scoped ? billsInWing(readings, scopedRooms) : readings), [scoped, readings, scopedRooms]);
   // a room added while one building / category is on screen belongs to it, so it shows where it was added
   const newRoomFields = useMemo<Partial<Room>>(() => ({
     ...newRoomInWing(activeWing),
     ...(activeCat && activeCat !== defaultCategoryFor(config?.building_type) ? { unit_category: activeCat } : {}),
   }), [activeWing, activeCat, config?.building_type]);
   const viewLabel = [activeWing ? wingLabel(activeWing) : '', activeCat ? UNIT_CATEGORY_LABELS[activeCat] : ''].filter(Boolean).join(' · ') || null;
-  const scopedStats = scoped ? monthStatsOf(scopedRooms, scopedBills, currentMonth) : stats;
+  const scopedStats = scoped ? monthStatsOf(scopedRooms, [...scopedBills, ...scopedReadings], currentMonth) : stats;
   const scopedMonthBills = scoped ? scopedBills.filter(b => b.month === currentMonth) : monthBills;
   // units without meters (land…) are billed rent-only, so the meter rounds never list them
   const meterRooms = useMemo(() => scopedRooms.filter(r => unitHasMeters(r, config?.building_type)), [scopedRooms, config?.building_type]);
@@ -786,6 +791,7 @@ function App() {
   }, []);
 
   const handleNavClick = (view: ViewMode) => {
+    setMeterRoomToShow(undefined);
     // แจ้งซ่อม / งานแม่บ้าน are tabs of ระบบจัดการ (a housekeeper session keeps its own cleaning screen); the removed
     // ใบงาน opens แจ้งซ่อม
     if (!maidSession && (view === 'maintenance' || view === 'cleaning' || view === 'workorders')) {
@@ -1747,6 +1753,7 @@ function App() {
 
         {currentView === 'recording' && (
           <MeterRecording
+            key={meterRoomToShow ? `room:${meterRoomToShow}` : 'all'}
             rooms={meterRooms}
             config={config}
             commonFees={commonFees}
@@ -1759,6 +1766,9 @@ function App() {
             canUseMeterPhoto={maidSession ? maidFeatures.meterPhoto : isPlusOrAbove(planProfile?.license ?? 'free')}
             ownerUid={maidSession ? undefined : orgUid}
             photoOwnerUid={maidSession?.owner_uid}
+            // whether a room is empty is asked of the server, which tells a housekeeper that and nothing about the tenant
+            propertyOwnerUid={effectiveUid || undefined}
+            initialSearch={meterRoomToShow}
             // rates are the owner's; staff or a housekeeper only when the owner allowed it. /api/rates checks and audits it
             onSaveRates={(maidSession ? maidGrants.includes('rates.update') : staffPermissions === null || staffPermissions.includes('rates.update')) ? saveRates : undefined}
             unitName={terms.unitName}
@@ -1773,10 +1783,13 @@ function App() {
         {currentView === 'summary' && (
           <Summary
             bills={scopedBills}
+            readings={scopedReadings}
             rooms={scopedRooms}
             config={config}
             currentMonth={currentMonth}
             stats={scopedStats}
+            onRecordRoom={visibleNavItems.some(i => i.id === 'recording') ? room => { handleNavClick('recording'); setMeterRoomToShow(room.room_number); } : undefined}
+            canClearBills={staffPermissions === null || staffPermissions.includes('payment.update')}
             onCloseMonth={closeMonth}
             onUnlockMonth={unlockMonth}
             uid={orgUid}

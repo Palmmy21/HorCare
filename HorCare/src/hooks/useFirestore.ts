@@ -11,6 +11,8 @@ import { defaultRentType } from '../utils/workspaceTerminology';
 import type { DormConfig, Room, MonthlyBill, UserProfile, Fine, CommonFee, BillAdjustment } from '../types';
 import { getCurrentMonth, calculateFullBill, elecFlatFields, getEffectiveRates, getNextMonth, getPreviousMonth, rentForRecalc, rentOnlyAmounts, roomFees } from '../utils/calculations';
 import { adjustmentsTotal } from '../shared/billAdjustments';
+import { isBilled, isReadingOnly } from '../shared/meterReading';
+import { monthStatsOf } from '../shared/wings';
 import { cleanInvoiceHeader, type InvoiceHeader } from '../shared/invoiceTemplate';
 
 // How many months of bills the realtime listener keeps in memory, anchored on the
@@ -42,7 +44,11 @@ const DEFAULT_CONFIG: DormConfig = {
 export function useFirestore(userId: string | null, buildingId: string | null, anchorMonth?: string) {
     const [config, setConfigState] = useState<DormConfig>(DEFAULT_CONFIG);
     const [rooms, setRoomsState] = useState<Room[]>([]);
-    const [bills, setBillsState] = useState<MonthlyBill[]>([]);
+    // every month document: bills, and the readings of vacant rooms (shared/meterReading.ts)
+    const [monthDocs, setMonthDocs] = useState<MonthlyBill[]>([]);
+    /** What was billed. A vacant room's reading is not in here, so no total, list or export can count it. */
+    const bills = useMemo(() => monthDocs.filter(isBilled), [monthDocs]);
+    const readings = useMemo(() => monthDocs.filter(isReadingOnly), [monthDocs]);
     const [fines, setFinesState] = useState<Fine[]>([]);
     const [commonFees, setCommonFeesState] = useState<CommonFee[]>([]);
     const [loading, setLoading] = useState(true);
@@ -176,7 +182,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         );
         const unsubBills = onSnapshot(billsQuery, (snap) => {
             const billList: MonthlyBill[] = snap.docs.map(d => ({ ...d.data(), id: d.id } as MonthlyBill));
-            setBillsState(billList);
+            setMonthDocs(billList);
             loadedRef.current.bills = true;
             settle();
         });
@@ -425,6 +431,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         const monthsToRecalc = [...new Set([getCurrentMonth(), anchorMonth].filter(Boolean))] as string[];
 
         for (const month of monthsToRecalc) {
+            // a vacant room's reading has no amounts to reprice
             const existingBill = bills.find(b => b.room_id === roomId && b.month === month);
             if (!existingBill || existingBill.is_locked) continue;
 
@@ -507,7 +514,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
                 const now = new Date().toISOString();
                 chunk.forEach((it, j) => {
                     if (snaps[j].exists()) { skipped++; return; }
-                    const prev = bills.filter(b => b.room_id === it.room.id && b.month < month).sort((a, b) => b.month.localeCompare(a.month))[0];
+                    const prev = monthDocs.filter(b => b.room_id === it.room.id && b.month < month).sort((a, b) => b.month.localeCompare(a.month))[0];
                     const elec = prev?.curr_elec ?? it.room.current_meter_elec ?? 0;
                     const water = prev?.curr_water ?? it.room.current_meter_water ?? 0;
                     const bill: MonthlyBill = {
@@ -527,7 +534,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             logActivity({ action: 'CREATE', resourceType: 'bill', resourceId: null, resourceLabel: `${created} rent bills ${month}`, note: 'rent-only bills issued' });
         }
         return { created, skipped };
-    }, [userPath, bills, commonFees]);
+    }, [userPath, monthDocs, commonFees]);
 
     /**
      * Extra charges / discounts and the note on one bill (Summary → แก้ไขบิล). The total is re-based on the server copy
@@ -541,6 +548,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             if (!snap.exists()) throw new Error('bill_not_found');
             const cur = snap.data() as MonthlyBill;
             if (cur.is_locked) throw new Error('bill_locked');
+            if (isReadingOnly(cur)) throw new Error('reading_only');
             if (cur.payment_status === 'paid' || cur.payment_status === 'pending') throw new Error('bill_paid');
             const base = (Number(cur.total_bill) || 0) - adjustmentsTotal(cur);
             const total = Math.round((base + adjustments.reduce((sum, a) => sum + a.amount, 0)) * 100) / 100;
@@ -598,7 +606,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         if (!userPath) return bill;
         const billRef = doc(db, userPath, 'bills', bill.id);
         const nextMonth = getNextMonth(bill.month);
-        const nextMonthBill = bills.find(b => b.room_id === bill.room_id && b.month === nextMonth);
+        const nextMonthBill = monthDocs.find(b => b.room_id === bill.room_id && b.month === nextMonth);
         const nextRef = nextMonthBill ? doc(db, userPath, 'bills', nextMonthBill.id) : null;
         const room = rooms.find(r => r.id === bill.room_id);
 
@@ -609,12 +617,17 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             const nextSnap = nextRef ? await tx.get(nextRef) : null;
             const cur = curSnap.exists() ? (curSnap.data() as MonthlyBill) : undefined;
             if (cur?.is_locked) throw new Error('bill_locked');
+            // a vacant room's reading never replaces a bill already made (maybe sent, maybe paid): that is the owner's step
+            // on the billing screen (/api/room-tenancy to_reading)
+            if (isReadingOnly(bill) && cur && isBilled(cur)) throw new Error('bill_exists');
 
             // merge keeps what the meter screen does not own (payment, slip, reminder fields, charges added by hand)
             // and the creation time; the total it sends has no hand-added charges, so those are counted back in
             const metered = cur?.rent_only ? { ...bill, rent_only: false } : bill; // recording the meters turns a rent-only bill into a normal one
             const withExtras = metered.adjustments ? metered : { ...metered, total_bill: metered.total_bill + adjustmentsTotal(cur) };
-            tx.set(billRef, cur ? { ...withExtras, created_at: cur.created_at ?? bill.created_at } : withExtras, { merge: true });
+            // a bill made from a reading is issued now: its due date counts from today, not from the day the meter was read
+            const issuedAt = cur && isReadingOnly(cur) === isReadingOnly(bill) ? cur.created_at ?? bill.created_at : bill.created_at;
+            tx.set(billRef, { ...withExtras, created_at: issuedAt }, { merge: true });
             tx.update(doc(db, userPath, 'rooms', bill.room_id), {
                 current_meter_elec: bill.curr_elec,
                 current_meter_water: bill.curr_water
@@ -634,34 +647,43 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             logActivity({
                 action: previous ? 'UPDATE' : 'CREATE', resourceType: 'meter', resourceId: bill.id,
                 resourceLabel: `Room ${bill.room_number} ${bill.month}`,
+                ...(isReadingOnly(bill) ? { note: 'ห้องว่าง: จดเลขอย่างเดียว ไม่มีบิล' } : {}),
                 before: previous ? { curr_elec: previous.curr_elec, curr_water: previous.curr_water } : null,
                 after: { curr_elec: bill.curr_elec, curr_water: bill.curr_water },
             });
         }
 
+        if (previous && isReadingOnly(previous) !== isReadingOnly(bill)) {
+            logActivity({
+                action: 'CREATE', resourceType: 'bill', resourceId: bill.id, resourceLabel: `Room ${bill.room_number} ${bill.month}`,
+                after: { total_bill: bill.total_bill }, note: 'ออกบิลจากเลขมิเตอร์ที่จดไว้ตอนห้องว่าง',
+            });
+        }
+
         return bill;
-    }, [userPath, bills, rooms, config, commonFees]);
+    }, [userPath, monthDocs, rooms, config, commonFees]);
 
 
+    /** The room's document of the month: its bill, or a vacant room's reading. */
     const getBillForRoom = useCallback((roomId: string, month: string): MonthlyBill | undefined => {
-        return bills.find(b => b.room_id === roomId && b.month === month);
-    }, [bills]);
+        return monthDocs.find(b => b.room_id === roomId && b.month === month);
+    }, [monthDocs]);
 
     const getBillsForMonth = useCallback((month: string): MonthlyBill[] => {
         return bills.filter(b => b.month === month);
     }, [bills]);
 
     const getPreviousBill = useCallback((roomId: string, currentMonth: string): MonthlyBill | undefined => {
-        const roomBills = bills
+        const roomBills = monthDocs
             .filter(b => b.room_id === roomId && b.month < currentMonth)
             .sort((a, b) => b.month.localeCompare(a.month));
         return roomBills[0];
-    }, [bills]);
+    }, [monthDocs]);
 
     // Close month
     const closeMonth = useCallback(async (month: string) => {
         if (!userPath) return;
-        const monthBills = bills.filter(b => b.month === month);
+        const monthBills = monthDocs.filter(b => b.month === month);
 
         // Lock all bills for this month
         const lockPromises = monthBills.map(bill =>
@@ -681,12 +703,12 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         });
 
         await Promise.all([...lockPromises, ...meterPromises]);
-    }, [userPath, bills, rooms]);
+    }, [userPath, monthDocs, rooms]);
 
     // Unlock month
     const unlockMonth = useCallback(async (month: string) => {
         if (!userPath) return;
-        const monthBills = bills.filter(b => b.month === month);
+        const monthBills = monthDocs.filter(b => b.month === month);
 
         // Unlock all bills for this month
         const unlockPromises = monthBills.map(bill =>
@@ -694,32 +716,10 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         );
 
         await Promise.all(unlockPromises);
-    }, [userPath, bills]);
+    }, [userPath, monthDocs]);
 
     // Stats
-    const getMonthStats = useCallback((month: string = getCurrentMonth()) => {
-        const monthBills = bills.filter(b => b.month === month);
-        const activeRooms = rooms.filter(r => r.is_active !== false);
-        const totalRooms = activeRooms.length;
-        const totalRevenue = monthBills.reduce((sum, b) => sum + b.total_bill, 0);
-        
-        // Count how many ACTIVE rooms have saved bills
-        const savedCount = activeRooms.filter(room => 
-            monthBills.some(b => b.room_id === room.id && b.is_saved)
-        ).length;
-
-        const isAllSaved = activeRooms.length > 0 && activeRooms.every(room => 
-            monthBills.some(b => b.room_id === room.id && b.is_saved)
-        );
-
-        return {
-            savedCount,
-            totalRooms,
-            totalRevenue,
-            isAllSaved,
-            progress: totalRooms > 0 ? (savedCount / totalRooms) * 100 : 0
-        };
-    }, [bills, rooms]);
+    const getMonthStats = useCallback((month: string = getCurrentMonth()) => monthStatsOf(rooms, monthDocs, month), [monthDocs, rooms]);
 
     // Admin functions
     const getAllUsers = useCallback(async () => {
@@ -773,6 +773,7 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
         config,
         rooms,
         bills,
+        readings,
         fines,
         commonFees,
         loading,

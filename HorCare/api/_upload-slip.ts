@@ -64,6 +64,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         const targetData = targetDoc.data()!;
         const statusField = isFine ? 'status' : 'payment_status';
 
+        if (!isFine && targetData.is_saved === false) { // a vacant room's meter reading: there is nothing to pay
+            res.status(404).json({ error: 'Item not found' });
+            return;
+        }
+
         if (targetData[statusField] === 'paid') {
             res.status(400).json({ error: 'Already paid' });
             return;

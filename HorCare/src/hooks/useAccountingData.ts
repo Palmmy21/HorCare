@@ -1,6 +1,7 @@
 ﻿import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { db } from '../firebase/config';
+import { isBilled } from '../shared/meterReading';
 import type { PaymentRec } from '../shared/accounting';
 import type { BillCustomization, Fine, MonthlyBill, Room } from '../types';
 
@@ -41,5 +42,7 @@ export function useBuildingBilling(ownerUid: string | null, buildingId: string |
   const base = ownerUid && buildingId ? `users/${ownerUid}/buildings/${buildingId}` : null;
   const bills = useLive<MonthlyBill>(base ? `${base}/bills` : null);
   const fines = useLive<Fine>(base ? `${base}/fines` : null);
-  return { bills: bills.list as BillingItem[], fines: fines.list as BillingItem[], loading: bills.loading || fines.loading };
+  // a vacant room's meter reading is not a bill (shared/meterReading.ts)
+  const billed = useMemo(() => bills.list.filter(isBilled), [bills.list]);
+  return { bills: billed as BillingItem[], fines: fines.list as BillingItem[], loading: bills.loading || fines.loading };
 }

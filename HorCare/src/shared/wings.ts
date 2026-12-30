@@ -1,6 +1,8 @@
 // Buildings inside one property ("ตึก A", "ตึก B"), from each room's building_name. Pure.
 // A property with rooms in two or more of them lets the owner work on one building at a time.
 
+import { isBilled, isRecorded } from './meterReading.js';
+
 interface WingRoom { id: string; building_name?: string; is_active?: boolean }
 interface WingBill { room_id: string; month: string; total_bill: number; is_saved?: boolean }
 
@@ -29,15 +31,18 @@ export function billsInWing<T extends WingBill>(bills: T[], rooms: WingRoom[]): 
     return bills.filter(b => ids.has(b.room_id));
 }
 
-/** The month's progress for a set of rooms (same rules as useFirestore's getMonthStats). */
-export function monthStatsOf(rooms: WingRoom[], bills: WingBill[], month: string) {
-    const monthBills = bills.filter(b => b.month === month);
+/**
+ * The month's progress for a set of rooms. `docs` holds bills and vacant rooms' readings (shared/meterReading.ts):
+ * both count as recorded, only bills count as money.
+ */
+export function monthStatsOf(rooms: WingRoom[], docs: WingBill[], month: string) {
+    const monthDocs = docs.filter(b => b.month === month);
     const active = rooms.filter(r => r.is_active !== false);
-    const savedCount = active.filter(r => monthBills.some(b => b.room_id === r.id && b.is_saved)).length;
+    const savedCount = active.filter(r => monthDocs.some(b => b.room_id === r.id && isRecorded(b))).length;
     return {
         savedCount,
         totalRooms: active.length,
-        totalRevenue: monthBills.reduce((s, b) => s + b.total_bill, 0),
+        totalRevenue: monthDocs.reduce((s, b) => (isBilled(b) ? s + b.total_bill : s), 0),
         isAllSaved: active.length > 0 && savedCount === active.length,
         progress: active.length > 0 ? (savedCount / active.length) * 100 : 0,
     };

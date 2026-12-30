@@ -132,7 +132,11 @@ export async function loadBuilding(owner: string, bld: string, code?: string, op
     const tenantOf = new Map(tenants.docs.map(t => [t.id, t.data() as { full_name?: string; phone?: string }]));
     const docs: ReceivableDoc[] = [];
     const payments: PaymentRec[] = [];
-    for (const d of bills.docs) { const b = d.data() as PaidItem & MonthlyBill; docs.push(billToDoc(b, code)); const l = legacyPayment('bill', b); if (l) payments.push(l); }
+    for (const d of bills.docs) {
+        const b = d.data() as PaidItem & MonthlyBill;
+        if (b.is_saved === false && !b.total_bill) continue; // a vacant room's meter reading: no document of account
+        docs.push(billToDoc(b, code)); const l = legacyPayment('bill', b); if (l) payments.push(l);
+    }
     for (const d of fines.docs) { const f = d.data() as PaidItem & Fine; docs.push(fineToDoc(f, code)); const l = legacyPayment('fine', f); if (l) payments.push(l); }
     for (const d of pays.docs) payments.push(d.data() as PaymentRec);
     const col = await loadCharges(owner, bld, code);
