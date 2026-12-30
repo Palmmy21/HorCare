@@ -6,8 +6,9 @@
  *                  — the same fields of users/{o}/buildings/{b}/data/config the settings page edits (one source of truth)
  *     room_modes : [{ room_id, elec_mode, water_mode }] — per room 'normal' (คิดตามจริง) | 'flat_rate_tier' (เหมาจ่าย) | null (follow the default)
  *
- * Who may save: the owner, a member with property.update on the building, or a housekeeper (แม่บ้าน) signed in to
- * that building (owners with several dorms rely on them). Every change is written to the audit log here, on the
+ * Who may save: the owner, or someone the owner allowed to set rates (Dec 30, 2026: rates are the owner's by default) —
+ * a member whose role holds rates.update on the building, or a housekeeper (แม่บ้าน) of that building whose record
+ * carries the grant rates.update (src/shared/housekeeperRooms.ts). Every change is written to the audit log here, on the
  * server, with what it was before and after — so it cannot be skipped by the browser.
  * Housekeepers cannot write the config document or a room's modes directly (firestore.rules); this route is their only way.
  *
@@ -95,7 +96,7 @@ export function cleanSave(body: { rates?: unknown; room_modes?: unknown }): { ra
 
 interface Caller { uid: string; name: string; role: string }
 
-/** Owner, a member with property.update on the building, or a live housekeeper session for that building. */
+/** Owner, a member with rates.update on the building, or a live housekeeper session for that building with that grant. */
 async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: string, buildingId: string): Promise<Caller | null> {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) { res.status(401).json({ error: 'unauthenticated' }); return null; }
@@ -113,6 +114,7 @@ async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: stri
         // session_version still matches (the same test as firestore.rules isHousekeeper)
         const hk = await liveHousekeeper(decoded, ownerUid, buildingId);
         if (!hk) return forbid();
+        if (!hk.grants.includes('rates.update')) { res.status(403).json({ error: 'not_allowed_by_owner' }); return null; }
         return { uid: hk.uid, name: hk.displayName, role: 'housekeeper' };
     }
 
@@ -123,7 +125,7 @@ async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: stri
 
     const member = (await db.doc(`users/${ownerUid}/members/${decoded.uid}`).get()).data() as MemberDoc | undefined;
     if (!member || member.status !== 'active' || !isRole(member.role)) return forbid();
-    if (!permissionsForRole(member.role).includes('property.update')) return forbid();
+    if (!permissionsForRole(member.role).includes('rates.update')) return forbid();
     const places = Array.isArray(member.property_ids) ? member.property_ids : [];
     if (!places.includes('*') && !places.includes(buildingId)) return forbid();
     return { uid: decoded.uid, name, role: member.role };

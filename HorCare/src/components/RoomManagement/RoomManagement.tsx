@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import RoomDeleteRequests from '../Cleaning/RoomDeleteRequests';
 import toast from 'react-hot-toast';
 import { Plus, Trash2, Edit2, Check, X, Home, Zap, Droplets, Building2, Store, ClipboardList, CalendarDays, CalendarCheck, MessageCircle, Lock, CheckSquare, Square, UserCheck, Search, Filter, Download, Upload, Sparkles, Layers, LayoutGrid } from 'lucide-react';
 import StallBoard from './StallBoard';
@@ -30,6 +31,12 @@ interface RoomManagementProps {
     uid?: string;
     buildingId?: string;
     isPaid?: boolean;
+    /**
+     * Adding, editing and deleting rooms (and their rent) is the dorm owner's alone. Team members see the list and
+     * can only ask to delete a room (`onRequestDelete`, approved by the owner). Default true (the owner's own app).
+     */
+    canManage?: boolean;
+    onRequestDelete?: (room: Room) => void;
 }
 
 export default function RoomManagement({
@@ -47,6 +54,8 @@ export default function RoomManagement({
     uid,
     buildingId,
     isPaid = false,
+    canManage = true,
+    onRequestDelete,
 }: RoomManagementProps) {
     const terms = getWorkspaceTerms(config?.building_type);
     // markets open on the stall board (who is on which stall, book one); everything else on the table
@@ -106,7 +115,7 @@ export default function RoomManagement({
         }
     };
 
-    const startEdit = (room: Room) => setEditingRoom(room.id);
+    const startEdit = (room: Room) => { if (canManage) setEditingRoom(room.id); };
 
     const confirmDelete = (roomId: string) => {
         onDeleteRoom(roomId);
@@ -190,7 +199,7 @@ export default function RoomManagement({
                     <p className="page-subtitle">จัดการข้อมูล{terms.unitNamePlural} · อัตราค่าเช่า · มิเตอร์และค่าบริการ</p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', flexShrink: 0, flexWrap: 'wrap' }}>
-                    {terms.isMarket && rooms.length === 0 && (
+                    {canManage && terms.isMarket && rooms.length === 0 && (
                         <button
                             className="btn btn-outline btn-sm"
                             onClick={async () => {
@@ -208,7 +217,7 @@ export default function RoomManagement({
                             <Sparkles size={15} /> สร้าง 10 แผงตัวอย่าง
                         </button>
                     )}
-                    {onBulkCreate && onSaveConfig && (
+                    {canManage && onBulkCreate && onSaveConfig && (
                         <button
                             className="btn btn-primary btn-sm"
                             onClick={() => setShowBulk(true)}
@@ -227,7 +236,7 @@ export default function RoomManagement({
                     >
                         <Download size={15} /> Template
                     </button>
-                    {onBulkCreate && (
+                    {canManage && onBulkCreate && (
                         <button
                             className="btn btn-outline btn-sm"
                             onClick={() => setShowImport(true)}
@@ -300,7 +309,16 @@ export default function RoomManagement({
                 </div>
             )}
 
+            {uid && buildingId && <RoomDeleteRequests uid={uid} buildingId={buildingId} rooms={rooms} unitName={terms.unitName} />}
+
+            {!canManage && (
+                <div className="card mb-6" style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
+                    เพิ่ม แก้ไข และลบ{terms.unitName} รวมถึงค่าเช่า ทำได้เฉพาะเจ้าของหอ ถ้าต้องการลบ{terms.unitName} กดปุ่ม "ขอลบ" แล้วรอเจ้าของหออนุมัติ
+                </div>
+            )}
+
             {/* Add Room Form */}
+            {canManage && (
             <div className="card mb-6">
                 <div className="card-header">
                     <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Plus size={16} /> {terms.addUnitLabel}ใหม่</span>
@@ -352,6 +370,8 @@ export default function RoomManagement({
                     </div>
                 )}
             </div>
+
+            )}
 
             {/* Board (status at a glance, book / cancel) or the full table (edit everything) */}
             {rooms.length > 0 && uid && buildingId && (
@@ -438,7 +458,7 @@ export default function RoomManagement({
                 )}
             </div>
 
-            {offCycle.length > 0 && (
+            {canManage && offCycle.length > 0 && (
                 <div className="card" style={{ display: 'flex', gap: '0.75rem', alignItems: 'center', flexWrap: 'wrap', background: '#FEF6EC', borderColor: '#F7B86C' }}>
                     <span style={{ flex: 1, minWidth: 220, fontSize: '0.875rem' }}>
                         มี {offCycle.length} {terms.unitName}ที่ยังตั้งเป็น "{rentTypeLabel('monthly', config?.building_type)}" — {terms.isMarket ? 'ตลาดนี้เก็บเงินรายวัน/รายสัปดาห์' : 'ที่นี่เก็บเงินต่อคืน'}
@@ -455,7 +475,7 @@ export default function RoomManagement({
                     <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <ClipboardList size={18} /> รายการ{terms.unitNamePlural}ทั้งหมด ({rooms.length} {terms.unitName}{isFiltering ? ` — แสดง ${filteredRooms.length}` : ''})
                     </span>
-                    {selectedRooms.size > 0 && (
+                    {canManage && selectedRooms.size > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                             <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
                                 เลือก {selectedRooms.size} {terms.unitName}
@@ -510,13 +530,13 @@ export default function RoomManagement({
                             <thead>
                                 <tr>
                                     <th style={{ width: '40px', textAlign: 'center' }}>
-                                        <button
+                                        {canManage && <button
                                             onClick={toggleSelectAll}
                                             style={{ background: 'none', border: 'none', cursor: 'pointer', color: isAllSelected ? '#3D8FD6' : 'var(--color-gray-400)', display: 'flex', alignItems: 'center', margin: '0 auto' }}
                                             title={isAllSelected ? 'ยกเลิกทั้งหมด' : 'เลือกทั้งหมด'}
                                         >
                                             {isAllSelected ? <CheckSquare size={16} /> : <Square size={16} />}
-                                        </button>
+                                        </button>}
                                     </th>
                                     <th style={{ width: '50px' }}>#</th>
                                     <th>{terms.unitNumberLabel}</th>
@@ -536,17 +556,17 @@ export default function RoomManagement({
                                         key={room.id}
                                         className="room-row-clickable"
                                         onClick={() => startEdit(room)}
-                                        title={`กดเพื่อแก้ไข${terms.unitName} ${room.room_number}`}
+                                        title={canManage ? `กดเพื่อแก้ไข${terms.unitName} ${room.room_number}` : undefined}
                                         style={selectedRooms.has(room.id) ? { background: 'rgba(61, 143, 214,0.06)' } : undefined}
                                     >
                                         <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                                            <button
+                                            {canManage && <button
                                                 onClick={() => toggleSelect(room.id)}
                                                 aria-label={selectedRooms.has(room.id) ? 'ยกเลิกเลือก' : 'เลือก'}
                                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: selectedRooms.has(room.id) ? '#3D8FD6' : 'var(--color-gray-300)', display: 'flex', alignItems: 'center', margin: '0 auto' }}
                                             >
                                                 {selectedRooms.has(room.id) ? <CheckSquare size={16} /> : <Square size={16} />}
-                                            </button>
+                                            </button>}
                                         </td>
                                         <td className="text-muted">{index + 1}</td>
                                         <td>
@@ -647,6 +667,7 @@ export default function RoomManagement({
                                                     >
                                                         <UserCheck size={16} />
                                                     </button>
+                                                    {canManage && (
                                                     <button
                                                         className="btn btn-primary btn-sm"
                                                         onClick={() => startEdit(room)}
@@ -655,6 +676,8 @@ export default function RoomManagement({
                                                     >
                                                         <Edit2 size={14} /> แก้ไข
                                                     </button>
+                                                    )}
+                                                    {canManage ? (
                                                     <button
                                                         className="btn btn-outline btn-sm btn-icon"
                                                         onClick={() => setShowDeleteConfirm(room.id)}
@@ -663,6 +686,18 @@ export default function RoomManagement({
                                                     >
                                                         <Trash2 size={16} />
                                                     </button>
+                                                    ) : room.delete_request ? (
+                                                        <span className="text-muted" style={{ fontSize: '0.8rem', alignSelf: 'center' }}>รออนุมัติลบ</span>
+                                                    ) : onRequestDelete ? (
+                                                    <button
+                                                        className="btn btn-outline btn-sm"
+                                                        onClick={() => onRequestDelete(room)}
+                                                        title={`ขอลบ${terms.unitName} (เจ้าของหออนุมัติ)`}
+                                                        style={{ color: 'var(--color-danger)', display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}
+                                                    >
+                                                        <Trash2 size={14} /> ขอลบ
+                                                    </button>
+                                                    ) : null}
                                                 </div>
                                             )}
                                         </td>

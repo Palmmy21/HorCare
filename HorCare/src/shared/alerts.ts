@@ -8,7 +8,7 @@ import type { Permission } from './permissions.js';
 
 export const ALERT_TYPES = [
     'staff_link', 'line_request', 'maintenance', 'cleaning', 'job_status', 'help_request', 'chat', 'booking', 'payment', 'stock', 'monthly_summary',
-    'shop_closure', 'walk_in',
+    'shop_closure', 'walk_in', 'room_request',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
 
@@ -74,6 +74,10 @@ export const ALERT_INFO: Record<AlertType, AlertInfo> = {
     walk_in: {
         label: 'ขาจรแจ้งเข้าขาย', hint: 'ขาจรส่งคำขอเข้าขายจากลิงก์ของตลาด รออนุมัติ',
         permissions: ['shop.read', 'collections.collect'], url: '/?view=market',
+    },
+    room_request: {
+        label: 'คำขอลบห้อง', hint: 'แม่บ้านหรือทีมงานขอลบห้อง รอเจ้าของหออนุมัติ',
+        permissions: ['room.delete'], url: '/?view=rooms',
     },
 };
 

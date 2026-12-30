@@ -119,6 +119,27 @@ service cloud.firestore {
     function changesOnly(keys) {
       return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys);
     }
+    function touches(keys) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasAny(keys);
+    }
+
+    // Rooms, rent and rates are the owner's (src/shared/permissions.ts keeps the same lists): a member changes them only
+    // when the owner gave room.edit / rates.update. Deleting a room is the owner's alone; others ask through the API.
+    function roomInfoKeys() {
+      return ['room_number', 'room_type', 'rent_amount', 'rent_type', 'deposit_amount', 'common_fee_overrides', 'is_active',
+              'floor', 'building_name', 'zone', 'stall_size', 'area_sqm', 'business_type', 'unit_category', 'has_meters',
+              'amenities', 'language', 'due_day', 'bill_footer'];
+    }
+    function roomRateKeys() {
+      return ['custom_electricity_rate', 'custom_water_config', 'elec_mode', 'water_mode'];
+    }
+    function rateConfigKeys() {
+      return ['electricity_rate', 'electricity_config', 'water_config', 'commercial_water_config', 'room_rent'];
+    }
+    // the server alone marks a room as asked to be deleted (api/_housekeeper-rooms.ts)
+    function serverRoomKeys() {
+      return ['delete_request'];
+    }
 
     // A bill's readings and the amounts computed from them (meter recording).
     function billMeterFields() {
@@ -216,11 +237,17 @@ service cloud.firestore {
           allow read: if (isOwner(userId) && isNotBanned()) || memberOn(userId, buildingId) || isHousekeeper(userId, buildingId);
           // New rooms are made by the server (api/_inventory.ts), which checks the plan's room limit.
           allow create: if false;
-          // meter recording may only move the room's current readings
-          allow update: if ownerWrites(userId) || memberCan(userId, buildingId, 'room.update')
+          // room.update: day-to-day changes (status correction, parking, tenant count), never details, rent or rates
+          // unless the owner also gave room.edit / rates.update. Meter recording may only move the current readings.
+          allow update: if ownerWrites(userId)
+                        || ((memberCan(userId, buildingId, 'room.update') || memberCan(userId, buildingId, 'room.edit') || memberCan(userId, buildingId, 'rates.update'))
+                            && !touches(serverRoomKeys())
+                            && (!touches(roomInfoKeys()) || memberCan(userId, buildingId, 'room.edit'))
+                            && (!touches(roomRateKeys()) || memberCan(userId, buildingId, 'rates.update'))
+                            && (memberCan(userId, buildingId, 'room.update') || changesOnly(roomInfoKeys().concat(roomRateKeys(), ['updated_at']))))
                         || ((memberCan(userId, buildingId, 'meter.record') || housekeeperWrites(userId, buildingId))
                             && changesOnly(['current_meter_elec', 'current_meter_water']));
-          allow delete: if ownerWrites(userId) || memberCan(userId, buildingId, 'room.delete');
+          allow delete: if ownerWrites(userId);
         }
         // Parking spaces: staff who may edit rooms manage them (assigning a spot also updates the room's parking copy).
         match /parking_spots/{spotId} {
@@ -266,9 +293,15 @@ service cloud.firestore {
         }
         match /data/{docId} {
           // the property's settings (rates, bill layout) — needed by everyone who records meters or bills.
-          // Housekeepers change rates only through /api/rates, which writes the audit log.
+          // Housekeepers change rates only through /api/rates, which writes the audit log. Rent and rates
+          // (rateConfigKeys) are the owner's: staff with property.update edit the rest, rates only with rates.update.
           allow read: if (isOwner(userId) && isNotBanned()) || memberOn(userId, buildingId) || isHousekeeper(userId, buildingId);
-          allow write: if ownerWrites(userId) || memberCan(userId, buildingId, 'property.update');
+          allow create: if ownerWrites(userId)
+                        || (memberCan(userId, buildingId, 'property.update') && !request.resource.data.keys().hasAny(rateConfigKeys()));
+          allow update: if ownerWrites(userId)
+                        || (memberCan(userId, buildingId, 'property.update') && (!touches(rateConfigKeys()) || memberCan(userId, buildingId, 'rates.update')))
+                        || (memberCan(userId, buildingId, 'rates.update') && changesOnly(rateConfigKeys()));
+          allow delete: if ownerWrites(userId) || memberCan(userId, buildingId, 'property.update');
         }
         // Tenant profiles hold personal data (phone, ID-card number, emergency contact): tenant.read only.
         match /tenants/{roomId} {

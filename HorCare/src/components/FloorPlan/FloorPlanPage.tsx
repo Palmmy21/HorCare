@@ -74,8 +74,9 @@ export default function FloorPlanPage(props: Props) {
   const unitName = kind === 'streets' ? L.unit : terms.unitName;
   const canEdit = permissions === null || permissions.includes('property.update');
   const canCreate = permissions === null || permissions.includes('room.create');
-  const canDelete = permissions === null || permissions.includes('room.delete');
-  const canUpdateRoom = permissions === null || permissions.includes('room.update');
+  // deleting is the owner's alone; others ask from the rooms page
+  const canDelete = permissions === null;
+  const canUpdateRoom = permissions === null || permissions.includes('room.edit');
 
   const { plan: livePlan, saved, save } = useFloorPlan(uid, buildingId, rooms, kind);
   const { byRoom: occupancy, termsByRoom } = useRoomOccupancy(uid, buildingId, rooms, {

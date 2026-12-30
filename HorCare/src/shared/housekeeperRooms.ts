@@ -5,8 +5,10 @@
  * record as `permissions`, written only by /api/housekeepers `set_permissions`, owner only). They reuse the staff
  * permission keys so there is one vocabulary for "may add rooms" and "may edit rooms":
  *
- *   room.create — add a room to her branch (within the plan's room limit, like the owner)
- *   room.update — change the room fields listed in HOUSEKEEPER_ROOM_FIELDS
+ *   room.create  — add a room to her branch (within the plan's room limit, like the owner)
+ *   room.edit    — change the room fields listed in HOUSEKEEPER_ROOM_FIELDS
+ *   rates.update — set water and electricity rates on the meter page (/api/rates)
+ * Deleting is never a grant: she asks (request_delete) and the owner approves.
  *
  * Everything goes through /api/housekeeper-rooms, which checks the grant on every call and writes the audit log with
  * what each field was before and after. Firestore rules still refuse a housekeeper's direct room writes (other than
@@ -16,12 +18,13 @@
  */
 import type { Permission } from './permissions.js';
 
-export const HOUSEKEEPER_GRANTS = ['room.create', 'room.update'] as const satisfies readonly Permission[];
+export const HOUSEKEEPER_GRANTS = ['room.create', 'room.edit', 'rates.update'] as const satisfies readonly Permission[];
 export type HousekeeperGrant = (typeof HOUSEKEEPER_GRANTS)[number];
 
 export const HOUSEKEEPER_GRANT_LABELS: Record<HousekeeperGrant, string> = {
     'room.create': 'เพิ่มห้องได้',
-    'room.update': 'แก้ไขข้อมูลห้องได้',
+    'room.edit': 'แก้ไขข้อมูลห้องได้',
+    'rates.update': 'ตั้งค่าน้ำค่าไฟได้',
 };
 
 type FieldKind = 'text' | 'money' | 'meter';
@@ -51,7 +54,10 @@ export function isHousekeeperGrant(v: unknown): v is HousekeeperGrant {
 
 /** The grants stored on a housekeeper record, ignoring anything that is not a known grant. */
 export function grantsOf(maid: { permissions?: unknown } | null | undefined): HousekeeperGrant[] {
-    return Array.isArray(maid?.permissions) ? maid.permissions.filter(isHousekeeperGrant) : [];
+    if (!Array.isArray(maid?.permissions)) return [];
+    // 'room.update' was the first name of "edit rooms" (Dec 30, 2026, a few hours live)
+    const named = maid.permissions.map(p => (p === 'room.update' ? 'room.edit' : p));
+    return HOUSEKEEPER_GRANTS.filter(g => named.includes(g));
 }
 
 /** The fields a housekeeper may send for a new room ('create') or an existing one ('update'). */

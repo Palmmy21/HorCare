@@ -91,6 +91,8 @@ interface SettingsProps {
     /** Open the receiving bank accounts / PromptPay modal immediately (e.g. from QuickStart). */
     openBankModal?: boolean;
     onBankModalHandled?: () => void;
+    /** Default rent, water and electricity rates: the owner's, or staff the owner allowed (rates.update). */
+    canEditRates?: boolean;
 }
 
 /** What the place is, grouped by how it collects money. The choice sets the words (ห้อง / แผง, ผู้เช่า / ผู้ค้า) and how bills are made. */
@@ -136,6 +138,7 @@ const SETTINGS_TABS: { id: SettingsTab; label: string; desc: string; icon: typeo
 export default function Settings(props: SettingsProps) {
     const { config, onSaveConfig, mode, onSetMode, emailVerified, userEmail, onSendVerifyEmail, onRefreshEmailVerified, isPaid = false, onUpgrade, uid, buildingId, rooms } = props;
     const [activeTab, setActiveTab] = useState<SettingsTab>(props.initialTab ?? 'general');
+    const canEditRates = props.canEditRates !== false;
     const [showBankModal, setShowBankModal] = useState(false);
     const { accounts: bankAccounts, activeAccounts: activeBankAccounts, loading: bankAccountsLoading } = useBankAccounts(uid ?? null, buildingId ?? null);
     const canManageBankAccounts = !!uid && auth.currentUser?.uid === uid;
@@ -475,6 +478,14 @@ export default function Settings(props: SettingsProps) {
             prorate_rent: prorateRentOn,
         };
 
+        // without the right to set rates, what is saved keeps the current rent and rates whatever the form holds
+        if (!canEditRates) {
+            newConfig.electricity_rate = config.electricity_rate;
+            newConfig.room_rent = config.room_rent;
+            newConfig.water_config = config.water_config;
+            newConfig.commercial_water_config = config.commercial_water_config;
+            newConfig.electricity_config = config.electricity_config;
+        }
         onSaveConfig(newConfig);
         setBaseline(snapshot);
         toast.success('บันทึกเรียบร้อยแล้ว!', {
@@ -1115,6 +1126,12 @@ export default function Settings(props: SettingsProps) {
             {/* Billing Tab */}
             {activeTab === 'billing' && (
                 <>
+            {!canEditRates && (
+                <div className="settings-section" style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
+                    ค่าเช่าเริ่มต้น ค่าไฟ และค่าน้ำ แก้ได้เฉพาะเจ้าของหอ หรือคนที่เจ้าของหอเปิดสิทธิ์ให้
+                </div>
+            )}
+            <fieldset disabled={!canEditRates} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
             {/* Rent Settings */}
             <div className="settings-section">
                 <h3 className="settings-title">
@@ -1194,6 +1211,7 @@ export default function Settings(props: SettingsProps) {
                 </p>
                 {renderWaterForm('comm', formData.comm_water_type)}
             </div>
+            </fieldset>
 
             {/* Bill Customization */}
             <div className="settings-section">

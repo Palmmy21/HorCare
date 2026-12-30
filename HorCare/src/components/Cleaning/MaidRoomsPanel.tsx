@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { collection, onSnapshot } from 'firebase/firestore';
-import { Building2, Pencil, Plus, Search, X } from 'lucide-react';
+import { Building2, Clock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import { db } from '../../firebase/config';
 import { apiPost, ApiError } from '../../utils/api';
@@ -31,10 +31,11 @@ interface Props { session: HousekeeperSession; grants: HousekeeperGrant[]; unitN
 /** Rooms of the housekeeper's branch, with "add room" / "edit" when the owner allowed them. Built for a phone. */
 export default function MaidRoomsPanel({ session, grants, unitName = 'ห้อง' }: Props) {
   const canCreate = grants.includes('room.create');
-  const canUpdate = grants.includes('room.update');
+  const canUpdate = grants.includes('room.edit');
   const [rooms, setRooms] = useState<Room[]>([]);
   const [query, setQuery] = useState('');
   const [editing, setEditing] = useState<Room | 'new' | null>(null);
+  const [askingDelete, setAskingDelete] = useState<Room | null>(null);
 
   useEffect(() => onSnapshot(
     collection(db, `users/${session.owner_uid}/buildings/${session.building_id}/rooms`),
@@ -68,7 +69,7 @@ export default function MaidRoomsPanel({ session, grants, unitName = 'ห้อ�
         )}
       </div>
 
-      {canUpdate && rooms.length > 0 && (
+      {rooms.length > 0 && (
         <>
           <div style={{ position: 'relative' }}>
             <Search size={16} style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', color: '#8FA3B8' }} />
@@ -89,18 +90,40 @@ export default function MaidRoomsPanel({ session, grants, unitName = 'ห้อ�
                     {[r.building_name && `ตึก ${r.building_name}`, r.floor && `ชั้น ${r.floor}`, `ค่าเช่า ${baht(r.rent_amount)}`].filter(Boolean).join(' · ')}
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setEditing(r)}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.5rem 0.85rem', borderRadius: 10, border: '1px solid #CFE2F6', background: '#F2F7FC', color: '#0A6CC2', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer', flexShrink: 0 }}
-                >
-                  <Pencil size={15} /> แก้ไข
-                </button>
+                <div style={{ display: 'flex', gap: '0.4rem', flexShrink: 0 }}>
+                  {canUpdate && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing(r)}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', padding: '0.5rem 0.85rem', borderRadius: 10, border: '1px solid #CFE2F6', background: '#F2F7FC', color: '#0A6CC2', fontWeight: 700, fontSize: '0.9rem', cursor: 'pointer' }}
+                    >
+                      <Pencil size={15} /> แก้ไข
+                    </button>
+                  )}
+                  {r.delete_request ? (
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.45rem 0.6rem', borderRadius: 10, background: '#FFF4E5', color: '#B45309', fontWeight: 600, fontSize: '0.8rem' }}>
+                      <Clock size={14} /> รออนุมัติลบ
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setAskingDelete(r)}
+                      aria-label={`ขอลบ${unitName} ${r.room_number}`}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', padding: '0.5rem 0.65rem', borderRadius: 10, border: '1px solid #F5C2C2', background: '#fff', color: '#B91C1C', fontWeight: 600, fontSize: '0.85rem', cursor: 'pointer' }}
+                    >
+                      <Trash2 size={15} /> ขอลบ
+                    </button>
+                  )}
+                </div>
               </div>
             ))}
             {shown.length === 0 && <div style={{ textAlign: 'center', color: '#8FA3B8', padding: '1rem' }}>ไม่พบ{unitName}ที่ค้นหา</div>}
           </div>
         </>
+      )}
+
+      {askingDelete && (
+        <DeleteRequest session={session} room={askingDelete} unitName={unitName} onClose={() => setAskingDelete(null)} />
       )}
 
       {editing && (
@@ -197,6 +220,60 @@ function RoomForm({ session, room, unitName, onClose }: { session: HousekeeperSe
             </button>
             <button type="button" onClick={save} disabled={saving} style={{ flex: 2, padding: '0.8rem', borderRadius: 10, border: 'none', background: '#15803D', color: '#fff', fontSize: '1rem', fontWeight: 700, cursor: 'pointer', opacity: saving ? 0.7 : 1 }}>
               {saving ? 'กำลังบันทึก...' : 'บันทึก'}
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** A housekeeper never deletes a room herself: she asks, and the owner approves or turns it down. */
+function DeleteRequest({ session, room, unitName, onClose }: { session: HousekeeperSession; room: Room; unitName: string; onClose: () => void }) {
+  const [reason, setReason] = useState('');
+  const [sending, setSending] = useState(false);
+  const send = async () => {
+    setSending(true);
+    try {
+      await apiPost('housekeeper-rooms', {
+        action: 'request_delete', owner_uid: session.owner_uid, building_id: session.building_id, room_id: room.id, reason: reason.trim(),
+      });
+      toast.success('ส่งคำขอให้เจ้าของหอแล้ว');
+      onClose();
+    } catch (err) {
+      toast.error(errorText(err));
+    } finally {
+      setSending(false);
+    }
+  };
+  return (
+    <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', display: 'flex', alignItems: 'flex-end', justifyContent: 'center', zIndex: 1000 }}>
+      <div style={{ background: '#fff', borderRadius: '16px 16px 0 0', maxWidth: 480, width: '100%', boxShadow: '0 -10px 25px rgba(0,0,0,0.15)' }}>
+        <div style={{ padding: '1rem 1.25rem', borderBottom: '1px solid #DCE5EF', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div style={{ fontWeight: 800, fontSize: '1.05rem', color: '#102A43' }}>ขอลบ{unitName} {room.room_number}</div>
+          <button onClick={onClose} type="button" aria-label="ปิด" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#8FA3B8', padding: 4 }}><X size={22} /></button>
+        </div>
+        <div style={{ padding: '1rem 1.25rem', display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <div style={{ fontSize: '0.9rem', color: '#29435E' }}>
+            {unitName}นี้ยังไม่ถูกลบ ระบบจะส่งคำขอไปให้เจ้าของหอ ถ้าเจ้าของอนุมัติ{unitName}จึงจะถูกลบ
+          </div>
+          <label style={{ display: 'block' }}>
+            <span style={{ display: 'block', fontSize: '0.9rem', fontWeight: 600, marginBottom: '0.3rem', color: '#29435E' }}>เหตุผล (ถ้ามี)</span>
+            <textarea
+              rows={3}
+              value={reason}
+              onChange={e => setReason(e.target.value)}
+              maxLength={300}
+              placeholder={`เช่น เพิ่ม${unitName}ซ้ำ หรือ${unitName}นี้ไม่มีแล้ว`}
+              style={{ ...inputStyle, resize: 'vertical' }}
+            />
+          </label>
+          <div style={{ display: 'flex', gap: '0.625rem' }}>
+            <button type="button" onClick={onClose} style={{ flex: 1, padding: '0.8rem', borderRadius: 10, border: '1px solid #C3D0DE', background: '#F4F7FB', color: '#3E5872', fontSize: '1rem', cursor: 'pointer' }}>
+              ยกเลิก
+            </button>
+            <button type="button" onClick={send} disabled={sending} style={{ flex: 2, padding: '0.8rem', borderRadius: 10, border: 'none', background: '#B91C1C', color: '#fff', fontSize: '1rem', fontWeight: 700, cursor: 'pointer', opacity: sending ? 0.7 : 1 }}>
+              {sending ? 'กำลังส่ง...' : 'ส่งคำขอลบ'}
             </button>
           </div>
         </div>

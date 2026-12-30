@@ -17,7 +17,20 @@ export type Role = (typeof ROLES)[number];
 
 export const PERMISSIONS = [
   'property.update',
-  'room.read', 'room.create', 'room.update', 'room.delete',
+  'room.read',
+  /** Add rooms. The owner's by default; the owner may give it to a role, a person or a housekeeper. */
+  'room.create',
+  /**
+   * Day-to-day changes on a room that are not its details: the status correction, parking spots, tenant count.
+   * Room details and rent need `room.edit`, rates need `rates.update` (see ROOM_INFO_FIELDS / ROOM_RATE_FIELDS).
+   */
+  'room.update',
+  /** Delete rooms: the owner only, never given to anyone. Others ask (api/_housekeeper-rooms.ts request_delete). */
+  'room.delete',
+  /** Edit a room's details and rent (ROOM_INFO_FIELDS). The owner's by default. */
+  'room.edit',
+  /** Water and electricity rates, the default rent, and a room's own rates (RATE_CONFIG_FIELDS, ROOM_RATE_FIELDS). The owner's by default. */
+  'rates.update',
   'tenant.read', 'tenant.update',
   'invitation.read', 'invitation.create',
   'meter.read', 'meter.record',
@@ -71,10 +84,29 @@ export type Permission = (typeof PERMISSIONS)[number];
 
 const ALL: Permission[] = [...PERMISSIONS];
 
+/**
+ * Adding, editing and deleting rooms, rent and rates belong to the dorm owner. No role holds them by default; the owner
+ * may hand out all but `room.delete` (deleting is always a request the owner approves).
+ */
+export const OWNER_ONLY_BY_DEFAULT: Permission[] = ['room.create', 'room.edit', 'room.delete', 'rates.update'];
+/** Never given to anyone but the owner, by role or by person. */
+export const NEVER_GRANTED: Permission[] = ['room.delete', 'member.manage'];
+
+/** A room's details and rent: changing any of these needs `room.edit` (firestore.rules roomInfoKeys keeps the same list). */
+export const ROOM_INFO_FIELDS = [
+  'room_number', 'room_type', 'rent_amount', 'rent_type', 'deposit_amount', 'common_fee_overrides', 'is_active',
+  'floor', 'building_name', 'zone', 'stall_size', 'area_sqm', 'business_type', 'unit_category', 'has_meters',
+  'amenities', 'language', 'due_day', 'bill_footer',
+] as const;
+/** A room's own rates: changing any of these needs `rates.update` (firestore.rules roomRateKeys). */
+export const ROOM_RATE_FIELDS = ['custom_electricity_rate', 'custom_water_config', 'elec_mode', 'water_mode'] as const;
+/** The property's rates and default rent in data/config: changing any needs `rates.update` (firestore.rules rateConfigKeys). */
+export const RATE_CONFIG_FIELDS = ['electricity_rate', 'electricity_config', 'water_config', 'commercial_water_config', 'room_rent'] as const;
+
 export const ROLE_PERMISSIONS: Record<Role, Permission[]> = {
   owner: ALL,
-  // Everything except managing who else has access.
-  property_manager: ALL.filter(p => p !== 'member.manage'),
+  // Everything except managing who else has access, and what is the owner's by default (rooms, rent, rates).
+  property_manager: ALL.filter(p => p !== 'member.manage' && !OWNER_ONLY_BY_DEFAULT.includes(p)),
   finance: [
     'room.read', 'tenant.read', 'finance.read', 'meter.read',
     'payment.create', 'payment.update', 'payment.reconcile', 'contract.read', 'accounting.export', 'ledger.read', 'ledger.post', 'leasing.read',

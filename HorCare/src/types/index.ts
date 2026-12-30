@@ -220,6 +220,19 @@ export interface Room {
   bill_footer?: string | null;
   /** Parking spots assigned to this room — a copy kept in step with parking_spots, billed every month (roomFees()). */
   parking?: RoomParking[];
+  /** A housekeeper or team member asked to delete this room; only the owner can approve (api/_housekeeper-rooms.ts). Set by the server. */
+  delete_request?: RoomDeleteRequest | null;
+}
+
+export interface RoomDeleteRequest {
+  /** set when a housekeeper asked */
+  maid_id?: string;
+  /** set when a team member asked */
+  member_uid?: string;
+  role?: string;
+  name: string;
+  reason?: string;
+  requested_at: string;
 }
 
 export type ParkingKind = 'car' | 'motorcycle' | 'other';

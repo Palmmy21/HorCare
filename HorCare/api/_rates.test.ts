@@ -25,7 +25,7 @@ beforeEach(() => {
     seed(B, { id: BLD, name: 'A' });
     seed(`${B}/data/config`, { building_type: 'dormitory', electricity_rate: 8, water_config: { type: 'normal', unit_rate: 18 }, room_rent: 3000, dorm_code: 'ABC' });
     seed(`${B}/rooms/r1`, { id: 'r1', room_number: '101' });
-    seed(`${B}/housekeepers/m1`, { name: 'ป้าแดง', is_active: true, session_version: 2 });
+    seed(`${B}/housekeepers/m1`, { name: 'ป้าแดง', is_active: true, session_version: 2, permissions: ['rates.update'] });
     addAuthUser('hk-1', '', 'hk', { hk_owner: OWNER, hk_building: BLD, hk_maid: 'm1', hk_ver: 2 });
     for (const [uid, role] of [['mgr', 'property_manager'], ['tech', 'technician']] as const) {
         addAuthUser(uid, `${uid}@x.com`, uid);
@@ -43,7 +43,14 @@ describe('who may save', () => {
         expect((a.after as Record<string, unknown>).electricity_rate).toBe(9);
     });
 
-    it('a housekeeper of this building may save rates and room modes; each change is audited with her name', async () => {
+    it('a housekeeper may not set rates unless the owner switched it on for her', async () => {
+        seed(`${B}/housekeepers/m1`, { name: 'ป้าแดง', is_active: true, session_version: 2 });
+        const res = await call({ rates: { electricity_rate: 10 } }, 'hk-1');
+        expect(res.statusCode).toBe(403);
+        expect(read(`${B}/data/config`)).toMatchObject({ electricity_rate: 8 });
+    });
+
+    it('a housekeeper the owner allowed may save rates and room modes; each change is audited with her name', async () => {
         const res = await call({ rates: { electricity_rate: 10 }, room_modes: [{ room_id: 'r1', elec_mode: 'flat_rate_tier', water_mode: null }] }, 'hk-1');
         expect(res.statusCode).toBe(200);
         expect(read(`${B}/data/config`)).toMatchObject({ electricity_rate: 10 });
@@ -59,19 +66,19 @@ describe('who may save', () => {
         expect((await call({ rates: { electricity_rate: 10 } }, 'hk-2')).statusCode).toBe(403);
         addAuthUser('hk-old', '', 'hk', { hk_owner: OWNER, hk_building: BLD, hk_maid: 'm1', hk_ver: 1 });
         expect((await call({ rates: { electricity_rate: 10 } }, 'hk-old')).statusCode).toBe(403);
-        seed(`${B}/housekeepers/m1`, { name: 'ป้าแดง', is_active: false, session_version: 2 });
+        seed(`${B}/housekeepers/m1`, { name: 'ป้าแดง', is_active: false, session_version: 2, permissions: ['rates.update'] });
         expect((await call({ rates: { electricity_rate: 10 } }, 'hk-1')).statusCode).toBe(403);
         expect(read(`${B}/data/config`)).toMatchObject({ electricity_rate: 8 });
         expect(audits()).toHaveLength(0);
     });
 
-    it('staff need property.update; strangers and signed-out calls are refused', async () => {
-        expect((await call({ rates: { electricity_rate: 10 } }, 'mgr')).statusCode).toBe(200);
+    it('rates are the owner\'s: staff, even the property manager, strangers and signed-out calls are refused', async () => {
+        expect((await call({ rates: { electricity_rate: 10 } }, 'mgr')).statusCode).toBe(403);
         expect((await call({ rates: { electricity_rate: 11 } }, 'tech')).statusCode).toBe(403);
         addAuthUser('stranger', 's@x.com', 's');
         expect((await call({ rates: { electricity_rate: 11 } }, 'stranger')).statusCode).toBe(403);
         expect((await call({ rates: { electricity_rate: 11 } })).statusCode).toBe(401);
-        expect(read(`${B}/data/config`)).toMatchObject({ electricity_rate: 10 });
+        expect(read(`${B}/data/config`)).toMatchObject({ electricity_rate: 8 });
     });
 
     it('an expired licence cannot save', async () => {

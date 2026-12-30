@@ -9,6 +9,7 @@ import { doc, getDoc } from 'firebase/firestore';
 import { auth, db } from '../../firebase/config';
 import { useCleaningRequests } from '../../hooks/useCleaningRequests';
 import { useHousekeepers } from '../../hooks/useHousekeepers';
+import RoomDeleteRequests from './RoomDeleteRequests';
 import { ApiError } from '../../utils/api';
 import type { CleaningRequest, CleaningServiceType, Housekeeper, Room } from '../../types';
 import { grantsOf, HOUSEKEEPER_GRANTS, HOUSEKEEPER_GRANT_LABELS, type HousekeeperGrant } from '../../shared/housekeeperRooms';
@@ -393,6 +394,9 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
           )}
         </div>
       </div>
+
+      {/* ── Housekeepers' requests to delete a room (the owner approves) ── */}
+      {uid && buildingId && <RoomDeleteRequests uid={uid} buildingId={buildingId} rooms={rooms} unitName={unitName} />}
 
       {/* ── Main Tab Navigation ──────────────────────────────────── */}
       <div style={{ display: 'flex', gap: '0.5rem', borderBottom: '2px solid var(--color-gray-200)', marginBottom: '1.25rem' }}>
@@ -839,14 +843,14 @@ export default function CleaningPage({ uid, buildingId, embedded = false, rooms 
                       {/* Room rights: off until the owner switches them on, one housekeeper at a time */}
                       <div style={{ border: '1px solid #DCE5EF', borderRadius: 8, padding: '0.625rem 0.75rem', marginBottom: '0.75rem' }}>
                         <div style={{ fontSize: '0.75rem', color: 'var(--color-gray-500)', marginBottom: '0.4rem' }}>
-                          สิทธิ์จัดการ{unitName}{isOwnerViewing ? '' : ' (เฉพาะเจ้าของหอเปลี่ยนได้)'}
+                          สิทธิ์ที่เจ้าของหอเปิดให้{isOwnerViewing ? '' : ' (เฉพาะเจ้าของหอเปลี่ยนได้)'}
                         </div>
                         {HOUSEKEEPER_GRANTS.map(g => {
                           const on = grantsOf(m).includes(g);
                           const busy = grantSaving === `${m.id}:${g}`;
                           return (
                             <label key={g} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '0.5rem', padding: '0.3rem 0', fontSize: '0.85rem', color: '#29435E', cursor: isOwnerViewing ? 'pointer' : 'default' }}>
-                              <span>{g === 'room.create' ? `เพิ่ม${unitName}ได้` : `แก้ไขข้อมูล${unitName}ได้`}</span>
+                              <span>{g === 'room.create' ? `เพิ่ม${unitName}ได้` : g === 'room.edit' ? `แก้ไขข้อมูล${unitName}ได้` : HOUSEKEEPER_GRANT_LABELS[g]}</span>
                               <input
                                 type="checkbox"
                                 role="switch"

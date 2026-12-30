@@ -152,14 +152,15 @@ export async function liveHousekeeper(
 }
 
 /**
- * Gate for routes a housekeeper calls: a live housekeeper session for this building whose record carries `grant`.
+ * Gate for routes a housekeeper calls: a live housekeeper session for this building whose record carries `grant`
+ * ('any' = at least one room grant).
  * The grant is read from the record on every call, so the owner switching it off takes effect at once.
  * On failure it has already written the response and returns null.
  */
 export async function authorizeHousekeeper(
     req: VercelRequest,
     res: VercelResponse,
-    opts: { ownerUid: unknown; buildingId: unknown; grant: HousekeeperGrant },
+    opts: { ownerUid: unknown; buildingId: unknown; grant: HousekeeperGrant | 'any' },
 ): Promise<HousekeeperContext | null> {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) { res.status(401).json({ error: 'unauthenticated' }); return null; }
@@ -175,7 +176,7 @@ export async function authorizeHousekeeper(
     if (!ownerUid || !buildingId || ownerUid.includes('/') || buildingId.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return null; }
     const hk = await liveHousekeeper(decoded, ownerUid, buildingId);
     if (!hk) { res.status(403).json({ error: 'forbidden' }); return null; }
-    if (!hk.grants.includes(opts.grant)) { res.status(403).json({ error: 'not_allowed_by_owner' }); return null; }
+    if (opts.grant === 'any' ? hk.grants.length === 0 : !hk.grants.includes(opts.grant)) { res.status(403).json({ error: 'not_allowed_by_owner' }); return null; }
     return hk;
 }
 

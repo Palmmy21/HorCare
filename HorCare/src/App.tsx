@@ -42,6 +42,7 @@ import LoginPage from './components/Auth/LoginPage';
 import GuestHome from './components/Guest/GuestHome';
 import { canStartTrial, effectiveLicense, START_TRIAL_KEY, TRIAL_DAYS, trialDaysLeft } from './shared/trial';
 import { apiPost } from './utils/api';
+import { useMyRoomGrants } from './hooks/useMyRoomGrants';
 import { isPaidLicense, getMaxRooms, getMaxBuildings, canSendLine, isPlusOrAbove } from './hooks/useSubscription';
 import { useMaintenanceRequests, useStockItems } from './hooks/useMaintenanceRequests';
 import { useCleaningRequests } from './hooks/useCleaningRequests';
@@ -51,7 +52,7 @@ import { useInbox } from './hooks/useInbox';
 import { wantsAlert, type AlertType, type InboxItem } from './shared/alerts';
 import InstallPrompt, { isPWAStandalone } from './components/PWA/InstallPrompt';
 import AddBuildingModal from './components/Building/AddBuildingModal';
-import type { HousekeeperSession, DormConfig, InitialBuildingConfig } from './types';
+import type { HousekeeperSession, DormConfig, InitialBuildingConfig, Room } from './types';
 import toast from 'react-hot-toast';
 // Heavy pages — lazy loaded so their chunks (jsPDF, html2canvas, Stripe, etc.)
 // are downloaded only when the user first navigates to them
@@ -307,6 +308,22 @@ function App() {
       return null;
     }
   });
+
+  // what the owner allowed this housekeeper (rates on the meter page); read live from her own record
+  const maidGrants = useMyRoomGrants(maidSession);
+
+  /** A team member asks the owner to delete a room (only the owner deletes; api/_housekeeper-rooms.ts). */
+  const requestRoomDelete = async (room: Room) => {
+    if (!activeBuildingId) return;
+    const reason = window.prompt(`ขอลบ${terms.unitName} ${room.room_number} — เจ้าของหอจะได้รับคำขอและเป็นคนอนุมัติ\nเหตุผล (ถ้ามี):`, '');
+    if (reason === null) return;
+    try {
+      await apiPost('housekeeper-rooms', { action: 'request_delete', owner_uid: orgUid, building_id: activeBuildingId, room_id: room.id, reason: reason.trim() });
+      toast.success('ส่งคำขอลบให้เจ้าของหอแล้ว');
+    } catch {
+      toast.error('ส่งคำขอไม่สำเร็จ กรุณาลองใหม่');
+    }
+  };
 
   const handleMaidLogout = () => {
     void signOutHousekeeper();
@@ -1658,6 +1675,8 @@ function App() {
             uid={orgUid}
             buildingId={activeBuildingId ?? undefined}
             isPaid={hasPaidSubscription}
+            canManage={staffPermissions === null || staffPermissions.includes('room.edit')}
+            onRequestDelete={staffPermissions === null ? undefined : requestRoomDelete}
           />
         )}
 
@@ -1725,8 +1744,8 @@ function App() {
             buildingId={activeBuildingId ?? undefined}
             canUseMeterPhoto={isPlusOrAbove(planProfile?.license ?? 'free')}
             ownerUid={maidSession ? undefined : orgUid}
-            // the owner, staff with property.update and housekeepers may set rates here; /api/rates checks and audits it
-            onSaveRates={maidSession || staffPermissions === null || staffPermissions.includes('property.update') ? saveRates : undefined}
+            // rates are the owner's; staff or a housekeeper only when the owner allowed it. /api/rates checks and audits it
+            onSaveRates={(maidSession ? maidGrants.includes('rates.update') : staffPermissions === null || staffPermissions.includes('rates.update')) ? saveRates : undefined}
             unitName={terms.unitName}
           />
         )}
@@ -1881,6 +1900,7 @@ function App() {
             initialTab={settingsInitialTab}
             openBankModal={openSettingsBankModal}
             onBankModalHandled={() => setOpenSettingsBankModal(false)}
+            canEditRates={staffPermissions === null || staffPermissions.includes('rates.update')}
           />
         )}
 

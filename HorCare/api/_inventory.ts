@@ -22,7 +22,7 @@ import { maxBuildingsFor, maxRoomsFor, PLAN_DISPLAY_NAMES, parsePlan } from '../
 import { findDuplicates, MAX_BULK_ROOMS } from '../src/utils/bulkRooms.js';
 
 /** Set by the server or by linking flows, never by whoever creates the room. */
-const PROTECTED_ROOM_FIELDS = ['id', 'line_user_id', 'line_channel', 'line_unreachable', 'portal_pin', 'meter_serial_elec', 'meter_serial_water'];
+const PROTECTED_ROOM_FIELDS = ['id', 'line_user_id', 'line_channel', 'line_unreachable', 'portal_pin', 'meter_serial_elec', 'meter_serial_water', 'delete_request'];
 const MAX_NAME = 80;
 
 const planName = (license: string): string => {

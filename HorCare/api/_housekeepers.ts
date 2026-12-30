@@ -17,7 +17,7 @@
  *   delete   { building_id, maid_id }
  *   migrate  { building_id }  – strips passcodes stored in plain text by older versions; those accounts must be given a new one
  * Owner only:
- *   set_permissions { building_id, maid_id, permissions: ('room.create' | 'room.update')[] }
+ *   set_permissions { building_id, maid_id, permissions: ('room.create' | 'room.edit' | 'rates.update')[] }
  *            what this housekeeper may do with rooms (src/shared/housekeeperRooms.ts); audited with before and after.
  *            Read from the record on every call of /api/housekeeper-rooms, so a change takes effect at once.
  */

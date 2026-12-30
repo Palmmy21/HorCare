@@ -3,6 +3,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('./_firebase.js', async () => (await import('./_fake-firestore.js')).firebaseMock);
+const alerts = vi.hoisted(() => ({ sent: [] as Record<string, unknown>[] }));
+vi.mock('./_alerts.js', () => ({ raiseAlert: async (a: Record<string, unknown>) => { alerts.sent.push(a); return { recipients: 1, pushed: 0 }; } }));
 
 import handler from './_housekeeper-rooms.js';
 import hkHandler from './_housekeepers.js';
@@ -30,6 +32,7 @@ const roomIds = () => listPaths(`${B}/rooms/`);
 
 beforeEach(() => {
     resetFake();
+    alerts.sent.length = 0;
     addAuthUser(OWNER, 'o@x.com', 'Owner');
     seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
     seed(B, { id: BLD, name: 'นิแดง' });
@@ -51,15 +54,15 @@ describe('the owner grants room rights', () => {
     it('only the owner may switch them, and the change is audited with before and after', async () => {
         expect((await setGrants(['room.create'], 'mgr')).body).toEqual({ error: 'owner_only' });
         expect((await setGrants(['room.delete'])).statusCode).toBe(400);
-        const res = await setGrants(['room.update', 'room.create', 'room.create']);
+        const res = await setGrants(['room.edit', 'room.create', 'room.create']);
         expect(res.statusCode).toBe(200);
-        expect(read(MAID)!.permissions).toEqual(['room.create', 'room.update']);
+        expect(read(MAID)!.permissions).toEqual(['room.create', 'room.edit']);
         const [a] = audits();
-        expect(a).toMatchObject({ resource_type: 'housekeeper', resource_id: 'm1', before: { permissions: [] }, after: { permissions: ['room.create', 'room.update'] } });
+        expect(a).toMatchObject({ resource_type: 'housekeeper', resource_id: 'm1', before: { permissions: [] }, after: { permissions: ['room.create', 'room.edit'] } });
     });
 
     it('switching a right off works on the very next call', async () => {
-        await setGrants(['room.update']);
+        await setGrants(['room.edit']);
         expect((await call({ action: 'update', room_id: 'r1', patch: { floor: '2' } })).statusCode).toBe(200);
         await setGrants([]);
         expect((await call({ action: 'update', room_id: 'r1', patch: { floor: '3' } })).statusCode).toBe(403);
@@ -107,7 +110,7 @@ describe('adding a room', () => {
 });
 
 describe('editing a room', () => {
-    beforeEach(async () => { await setGrants(['room.update']); });
+    beforeEach(async () => { await setGrants(['room.edit']); });
 
     it('writes only what changes and logs before and after', async () => {
         const res = await call({ action: 'update', room_id: 'r1', patch: { floor: '1', rent_amount: 2800, room_number: '15A' } });
@@ -139,6 +142,73 @@ describe('editing a room', () => {
     it('an expired licence cannot save', async () => {
         seed(`users/${OWNER}`, { uid: OWNER, license: 'expired', access_until: Date.now() - 1000 });
         expect((await call({ action: 'update', room_id: 'r1', patch: { floor: '2' } })).statusCode).toBe(402);
+    });
+});
+
+describe('deleting a room: only by request, only the owner approves', () => {
+    beforeEach(async () => { await setGrants(['room.create']); });
+    const decide = async (approve: unknown, uid = OWNER) => {
+        const res = fakeRes();
+        await handler(fakeReq({ action: 'decide_delete', owner_uid: OWNER, building_id: BLD, room_id: 'r1', approve }, uid) as never, res as never);
+        return res as { statusCode: number; body: any };
+    };
+
+    it('a housekeeper has no way to delete: she can only ask, the room stays, the owner is alerted', async () => {
+        expect((await call({ action: 'delete', room_id: 'r1' })).statusCode).toBe(400);
+        expect((await decide(true, 'hk-1')).statusCode).toBe(403);
+        const res = await call({ action: 'request_delete', room_id: 'r1', reason: 'เพิ่มซ้ำ' });
+        expect(res.statusCode).toBe(200);
+        expect(read(`${B}/rooms/r1`)).toMatchObject({ room_number: '15', delete_request: { maid_id: 'm1', reason: 'เพิ่มซ้ำ' } });
+        expect(alerts.sent).toHaveLength(1);
+        expect(alerts.sent[0]).toMatchObject({ ownerUid: OWNER, buildingId: BLD, type: 'room_request' });
+        expect(audits().some(a => a.note?.includes('ขอลบ'))).toBe(true);
+        // asking twice changes nothing
+        expect((await call({ action: 'request_delete', room_id: 'r1' })).body).toMatchObject({ already: true });
+        expect(alerts.sent).toHaveLength(1);
+    });
+
+    it('a team member (an admin) can ask too, and cannot delete or approve', async () => {
+        const res = await call({ action: 'request_delete', room_id: 'r1', reason: 'ไม่มีห้องนี้แล้ว' }, 'mgr');
+        expect(res.statusCode).toBe(200);
+        expect(read(`${B}/rooms/r1`)!.delete_request).toMatchObject({ member_uid: 'mgr', role: 'property_manager', reason: 'ไม่มีห้องนี้แล้ว' });
+        expect(alerts.sent[0]).toMatchObject({ type: 'room_request', exceptUid: 'mgr' });
+        expect((await decide(true, 'mgr')).statusCode).toBe(403);
+        expect(read(`${B}/rooms/r1`)).toBeDefined();
+        addAuthUser('stranger', 's@x.com', 's');
+        expect((await call({ action: 'request_delete', room_id: 'r1' }, 'stranger')).statusCode).toBe(403);
+    });
+
+    it('needs at least one room right from the owner to ask', async () => {
+        await setGrants([]);
+        expect((await call({ action: 'request_delete', room_id: 'r1' })).statusCode).toBe(403);
+        expect(read(`${B}/rooms/r1`)!.delete_request).toBeUndefined();
+    });
+
+    it('the owner approves: the room is deleted and logged with what it held', async () => {
+        await call({ action: 'request_delete', room_id: 'r1' });
+        expect((await decide(true, 'mgr')).statusCode).toBe(403); // only the owner approves
+        const res = await decide(true);
+        expect(res.body).toEqual({ deleted: true });
+        expect(read(`${B}/rooms/r1`)).toBeUndefined();
+        const a = audits().find(x => x.action === 'DELETE')!;
+        expect(a).toMatchObject({ role: 'owner', resource_id: 'r1', before: { room_number: '15' } });
+    });
+
+    it('the owner turns it down: the room stays and the request is cleared', async () => {
+        await call({ action: 'request_delete', room_id: 'r1' });
+        expect((await decide('yes')).statusCode).toBe(400);
+        expect((await decide(false)).body).toEqual({ deleted: false });
+        expect(read(`${B}/rooms/r1`)).toMatchObject({ room_number: '15' });
+        expect(read(`${B}/rooms/r1`)!.delete_request).toBeUndefined();
+        expect((await decide(true)).statusCode).toBe(409); // nothing left to approve
+        expect(read(`${B}/rooms/r1`)).toBeDefined();
+    });
+});
+
+describe('older records', () => {
+    it('a grant saved under its first name (room.update) still means editing rooms', async () => {
+        seed(MAID, { ...read(MAID), permissions: ['room.update'] });
+        expect((await call({ action: 'update', room_id: 'r1', patch: { floor: '2' } })).statusCode).toBe(200);
     });
 });
 

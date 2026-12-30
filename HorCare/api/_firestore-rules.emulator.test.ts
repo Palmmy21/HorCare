@@ -42,6 +42,9 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await put(`users/${OWNER}/members/meter`, member('meter', 'technician', ['room.read', 'meter.read', 'meter.record'], ['bA']));
             await put(`users/${OWNER}/members/techB`, member('techB', 'technician', permissionsForRole('technician'), ['bB']));
             await put(`users/${OWNER}/members/mgr`, member('mgr', 'property_manager', permissionsForRole('property_manager'), ['bA']));
+            // a manager whose stored permissions are from before rooms and rates became the owner's (Dec 30, 2026)
+            await put(`users/${OWNER}/members/oldmgr`, member('oldmgr', 'property_manager', [...permissionsForRole('property_manager'), 'room.create', 'room.update', 'room.delete'], ['bA']));
+            await put(`users/${OWNER}/members/editor`, member('editor', 'property_manager', [...permissionsForRole('property_manager'), 'room.edit', 'rates.update'], ['bA']));
             for (const b of [A, B]) {
                 await put(b, { name: b.endsWith('bA') ? 'A' : 'B', order: 0 });
                 await put(`${b}/data/config`, { building_type: 'dormitory', portal_pin: '1234' });
@@ -164,6 +167,30 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
             await assertFails(setDoc(doc(meter, `${A}/bills/new3`), { id: 'new3', room_id: 'r1', month: '2026-12', payment_status: 'paid' }));
             await assertSucceeds(updateDoc(doc(meter, `${A}/rooms/r1`), { current_meter_elec: 170 }));
             await assertFails(updateDoc(doc(meter, `${A}/rooms/r1`), { rent_amount: 1 }));
+        });
+
+        it('rooms, rent and rates are the owner\'s; staff keep day-to-day room changes; nobody but the owner deletes', async () => {
+            for (const uid of ['mgr', 'oldmgr']) {
+                const m = as(uid);
+                await assertFails(updateDoc(doc(m, `${A}/rooms/r1`), { rent_amount: 1 }));
+                await assertFails(updateDoc(doc(m, `${A}/rooms/r1`), { room_number: '999' }));
+                await assertFails(updateDoc(doc(m, `${A}/rooms/r1`), { elec_mode: 'flat_rate_tier' }));
+                await assertFails(updateDoc(doc(m, `${A}/rooms/r1`), { delete_request: { name: 'x' } }));
+                await assertFails(deleteDoc(doc(m, `${A}/rooms/r1`)));
+                await assertFails(updateDoc(doc(m, `${A}/data/config`), { electricity_rate: 99 }));
+                await assertFails(updateDoc(doc(m, `${A}/data/config`), { room_rent: 1 }));
+                // the rest of the settings stay theirs
+                await assertSucceeds(updateDoc(doc(m, `${A}/data/config`), { portal_pin: '9999' }));
+            }
+            // day-to-day changes on a room stay with room.update
+            await assertSucceeds(updateDoc(doc(as('oldmgr'), `${A}/rooms/r1`), { status_override: { status: 'vacant' }, tenant_count: 2 }));
+            // the owner can hand out editing and rates, never deleting
+            const ed = as('editor');
+            await assertSucceeds(updateDoc(doc(ed, `${A}/rooms/r1`), { rent_amount: 3600, floor: '2' }));
+            await assertSucceeds(updateDoc(doc(ed, `${A}/rooms/r1`), { elec_mode: 'flat_rate_tier' }));
+            await assertSucceeds(updateDoc(doc(ed, `${A}/data/config`), { electricity_rate: 9 }));
+            await assertFails(deleteDoc(doc(ed, `${A}/rooms/r1`)));
+            await assertSucceeds(deleteDoc(doc(as(OWNER), `${A}/rooms/r1`)));
         });
 
         it('closing a month needs property.update', async () => {

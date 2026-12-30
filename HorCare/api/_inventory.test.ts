@@ -79,7 +79,8 @@ describe('room_create', () => {
         expect((await addRooms([{ room_number: '8' }], 'tech')).statusCode).toBe(403);
         expect((await call({ action: 'room_create', building_id: 'nope', rooms: [{ room_number: '9' }] })).statusCode).toBe(404);
         expect(roomCount()).toBe(1);
-        expect((await addRooms([{ room_number: '8' }], 'mgr')).statusCode).toBe(200);
+        // adding rooms is the owner's (Dec 30, 2026): a property manager is refused too
+        expect((await addRooms([{ room_number: '8' }], 'mgr')).statusCode).toBe(403);
     });
 });
 
