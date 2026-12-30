@@ -82,6 +82,29 @@ describe('/api/meter-ocr access control', () => {
         expect((res.body as { error: string }).error).toBe('feature_locked');
     });
 
+    it('a housekeeper of this building passes (her plan is the owner\'s); another building, an old session or a free owner does not', async () => {
+        seed(`users/${OWNER}/buildings/bld-A/housekeepers/m1`, { name: 'ป้าแดง', is_active: true, session_version: 3 });
+        addAuthUser('hk', '', 'hk', { hk_owner: OWNER, hk_building: 'bld-A', hk_maid: 'm1', hk_ver: 3 });
+        addAuthUser('hk-b', '', 'hk', { hk_owner: OWNER, hk_building: 'bld-B', hk_maid: 'm1', hk_ver: 3 });
+        addAuthUser('hk-old', '', 'hk', { hk_owner: OWNER, hk_building: 'bld-A', hk_maid: 'm1', hk_ver: 2 });
+        expect((await call('hk')).body).toMatchObject({ error: 'feature_locked' }); // free owner: locked like for the owner
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
+        expect((await call('hk', { ...body, imageBase64: '' })).statusCode).toBe(400); // let in, then input checked
+        expect((await call('hk-b')).statusCode).toBe(403);
+        expect((await call('hk-old')).statusCode).toBe(403);
+    });
+
+    it('a housekeeper learns only whether the owner\'s plan has photo reading', async () => {
+        const hk = (await import('./_housekeepers.js')).default;
+        seed(`users/${OWNER}/buildings/bld-A/housekeepers/m1`, { name: 'ป้าแดง', is_active: true, session_version: 0 });
+        addAuthUser('hk', '', 'hk', { hk_owner: OWNER, hk_building: 'bld-A', hk_maid: 'm1', hk_ver: 0 });
+        const ask = async (uid: string) => { const r = fakeRes(); await hk(fakeReq({ action: 'features', owner_uid: OWNER, building_id: 'bld-A' }, uid) as never, r as never); return r as { statusCode: number; body: any }; };
+        expect((await ask('hk')).body).toEqual({ meter_photo: false });
+        seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_medium' });
+        expect((await ask('hk')).body).toEqual({ meter_photo: true });
+        expect((await ask('desk')).statusCode).toBe(403);
+    });
+
     it('400 for missing or oversized images on a paid plan', async () => {
         seed(`users/${OWNER}`, { uid: OWNER, license: 'monthly_large' });
         expect((await call(OWNER, { ...body, imageBase64: '' })).statusCode).toBe(400);

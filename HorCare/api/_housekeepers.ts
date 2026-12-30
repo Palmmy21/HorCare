@@ -16,6 +16,9 @@
  *   upsert   { building_id, maid_id?, name, phone, passcode?, notes?, is_active }
  *   delete   { building_id, maid_id }
  *   migrate  { building_id }  – strips passcodes stored in plain text by older versions; those accounts must be given a new one
+ * Housekeeper (her own session):
+ *   features { owner_uid, building_id }   → { meter_photo }   whether the owner's plan has AI meter reading (Plus and
+ *            above) — a yes / no only, nothing about the owner's billing
  * Owner only:
  *   set_permissions { building_id, maid_id, permissions: ('room.create' | 'room.edit' | 'rates.update')[] }
  *            what this housekeeper may do with rooms (src/shared/housekeeperRooms.ts); audited with before and after.
@@ -25,7 +28,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { createHash, randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { admin, db } from './_firebase.js';
-import { authorize, buildingExists } from './_rbac.js';
+import { authorize, buildingExists, liveHousekeeper } from './_rbac.js';
+import { ownerCanUseAi } from './_plan-gate.js';
 import { writeAudit } from './_audit.js';
 import { rateLimit, rateLimitBy } from './_abuse-guard.js';
 import { grantsOf, HOUSEKEEPER_GRANTS, isHousekeeperGrant } from '../src/shared/housekeeperRooms.js';
@@ -114,6 +118,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
     const body = (req.body ?? {}) as Body;
     if (body.action === 'login') return login(req, res, body);
+    if (body.action === 'features') return features(req, res, body);
     if (body.action === 'upsert' || body.action === 'delete' || body.action === 'migrate' || body.action === 'set_permissions') return manage(req, res, body);
     res.status(400).json({ error: 'unknown_action' });
 }
@@ -327,4 +332,17 @@ async function manage(req: VercelRequest, res: VercelResponse, body: Body) {
     if (endSessions) await signOut(id);
     await audit(prev ? 'UPDATE' : 'CREATE', id, name, passcode && prev ? 'passcode changed' : undefined);
     res.status(200).json({ ok: true, id });
+}
+
+/** What the app may offer a housekeeper that depends on the owner's plan. Only yes / no answers leave here. */
+async function features(req: VercelRequest, res: VercelResponse, body: Body) {
+    const header = req.headers.authorization;
+    if (!header?.startsWith('Bearer ')) { res.status(401).json({ error: 'unauthenticated' }); return; }
+    let decoded: admin.auth.DecodedIdToken;
+    try { decoded = await admin.auth().verifyIdToken(header.slice('Bearer '.length)); } catch { res.status(401).json({ error: 'unauthenticated' }); return; }
+    const owner = typeof body.owner_uid === 'string' ? body.owner_uid : '';
+    const building = typeof body.building_id === 'string' ? body.building_id : '';
+    if (!owner || !building || owner.includes('/') || building.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return; }
+    if (!(await liveHousekeeper(decoded, owner, building))) { res.status(403).json({ error: 'forbidden' }); return; }
+    res.status(200).json({ meter_photo: await ownerCanUseAi(owner) });
 }

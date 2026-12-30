@@ -40,6 +40,8 @@ interface MeterRecordingProps {
     canUseMeterPhoto?: boolean;
     /** Signed-in owner uid. Needed for AI batch reading (server checks permission); omit for maid sessions. */
     ownerUid?: string;
+    /** The owner whose plan pays for AI meter reading, when `ownerUid` is left out on purpose (a housekeeper's session). */
+    photoOwnerUid?: string;
     /** Saves rates and per-room billing modes through /api/rates (owner, staff with property.update, housekeepers). Omit to show rates read-only. */
     onSaveRates?: SaveRates;
     unitName?: string;
@@ -115,6 +117,7 @@ export default function MeterRecording({
     buildingId,
     canUseMeterPhoto = false,
     ownerUid,
+    photoOwnerUid,
     onSaveRates,
     unitName,
 }: MeterRecordingProps) {
@@ -152,6 +155,8 @@ export default function MeterRecording({
     // Rent for this month: monthly rooms only (term/daily rent is billed elsewhere), prorated for a mid-month
     // move-in or move-out when the property turns that on (Settings → บิล).
     const stays = useTenantStays(config.prorate_rent ? ownerUid : null, buildingId);
+    // photo reading only needs the owner's id (the server checks the plan and who may record); it reads no tenant data
+    const aiOwner = ownerUid ?? photoOwnerUid;
     const rentFor = (room: Room): { rent: number; prorate: RentProrate | null } => {
         const full = rentOnMeterBill(config, room);
         const prorate = config.prorate_rent ? prorateRent(full, currentMonth, stays[room.id]) : null;
@@ -682,7 +687,7 @@ export default function MeterRecording({
                 {photoReaderId === room.id && (
                     <MeterPhotoReader
                         roomNumber={room.room_number}
-                        ownerUid={ownerUid}
+                        ownerUid={aiOwner}
                         buildingId={buildingId}
                         onConfirm={handlePhotoConfirm}
                         onClose={() => setPhotoReaderId(null)}
@@ -985,9 +990,9 @@ export default function MeterRecording({
                 </div>
             </div>
         )}
-            {showBatch && ownerUid && buildingId && (
+            {showBatch && aiOwner && buildingId && (
                 <MeterBatchModal
-                    ownerUid={ownerUid}
+                    ownerUid={aiOwner}
                     buildingId={buildingId}
                     rooms={rooms}
                     monthLabel={formatMonthThai(currentMonth)}
@@ -1023,7 +1028,7 @@ export default function MeterRecording({
                             </button>
                         ) : null;
                     })()}
-                    {canUseMeterPhoto && ownerUid && buildingId && (
+                    {canUseMeterPhoto && aiOwner && buildingId && (
                         <button
                             className="btn btn-outline btn-sm"
                             onClick={() => setShowBatch(true)}

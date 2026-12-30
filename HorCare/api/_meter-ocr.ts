@@ -153,7 +153,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'Method not allowed' }); return; }
     const body = (req.body ?? {}) as { owner_uid?: string; building_id?: string; imageBase64?: string; mimeType?: string; multi?: boolean };
 
-    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'meter.record' });
+    const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'meter.record', housekeeper: true });
     if (!ctx) return;
     if (!body.building_id || !(await buildingExists(ctx.ownerUid, body.building_id))) {
         res.status(404).json({ error: 'property_not_found' });

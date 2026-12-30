@@ -91,7 +91,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         let ownerUid: string;
         let callerUid: string;
         if (typeof body.owner_uid === 'string' && body.owner_uid) {
-            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'meter.record' });
+            const ctx = await authorize(req, res, { ownerUid: body.owner_uid, buildingId: body.building_id, permission: 'meter.record', housekeeper: true });
             if (!ctx) return;
             ownerUid = ctx.ownerUid;
             callerUid = ctx.uid;

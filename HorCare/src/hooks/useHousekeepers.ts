@@ -161,3 +161,21 @@ export async function signOutHousekeeper() {
 export function isHousekeeperUid(uid: string | null | undefined): boolean {
   return !!uid && uid.startsWith('hk_');
 }
+
+/**
+ * For a housekeeper session: what the owner's plan lets the app offer her (AI meter reading from photos on Plus and
+ * above). Asked from the server, which answers yes / no only; it checks again on every photo.
+ */
+export function useHousekeeperFeatures(session: HousekeeperSession | null): { meterPhoto: boolean } {
+  const key = session ? `${session.owner_uid}/${session.building_id}` : '';
+  const [state, setState] = useState<{ key: string; meterPhoto: boolean }>({ key: '', meterPhoto: false });
+  useEffect(() => {
+    if (!session || !key) return;
+    let cancelled = false;
+    apiPost<{ meter_photo?: boolean }>('housekeepers', { action: 'features', owner_uid: session.owner_uid, building_id: session.building_id })
+      .then(r => { if (!cancelled) setState({ key, meterPhoto: r.meter_photo === true }); })
+      .catch(() => { if (!cancelled) setState({ key, meterPhoto: false }); });
+    return () => { cancelled = true; };
+  }, [key, session]);
+  return { meterPhoto: state.key === key && state.meterPhoto };
+}

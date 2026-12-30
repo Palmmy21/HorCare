@@ -34,7 +34,7 @@ export interface AuthContext {
 export async function authorize(
     req: VercelRequest,
     res: VercelResponse,
-    opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission; plan?: PlanLevel },
+    opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission; plan?: PlanLevel; housekeeper?: boolean },
 ): Promise<AuthContext | null> {
     const ctx = await authorizeCaller(req, res, opts);
     // A feature of a paid plan: the OWNER's plan decides (staff work under it). Checked after the caller, so a
@@ -46,7 +46,7 @@ export async function authorize(
 async function authorizeCaller(
     req: VercelRequest,
     res: VercelResponse,
-    opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission },
+    opts: { ownerUid: unknown; buildingId?: unknown; permission: Permission; housekeeper?: boolean },
 ): Promise<AuthContext | null> {
     const header = req.headers.authorization;
     if (!header?.startsWith('Bearer ')) {
@@ -68,6 +68,18 @@ async function authorizeCaller(
         return null;
     }
     const buildingId = typeof opts.buildingId === 'string' ? opts.buildingId : '';
+
+    // A housekeeper (แม่บ้าน, phone + passcode or LINE) has no member record. Routes that are part of her job — reading
+    // meters — let a live housekeeper session of that very building in (opts.housekeeper); every other route refuses it.
+    if (typeof decoded.hk_maid === 'string' && decoded.hk_maid) {
+        const hk = opts.housekeeper && buildingId && HOUSEKEEPER_JOB.includes(opts.permission)
+            ? await liveHousekeeper(decoded, ownerUid, buildingId) : null;
+        if (!hk) { res.status(403).json({ error: 'forbidden' }); return null; }
+        return {
+            uid: hk.uid, email: '', displayName: hk.displayName, ownerUid, role: 'housekeeping',
+            permissions: [...HOUSEKEEPER_JOB], isOwner: false, propertyIds: [buildingId],
+        };
+    }
 
     // Banned accounts lose access everywhere.
     const callerProfile = await db.doc(`users/${decoded.uid}`).get();
@@ -120,6 +132,9 @@ export async function buildingExists(ownerUid: string, buildingId: string): Prom
 }
 
 // ── Housekeepers (แม่บ้าน) ────────────────────────────────────────────────────
+
+/** What every housekeeper session may do on her building, with no switch from the owner: read rooms and record meters. */
+const HOUSEKEEPER_JOB: Permission[] = ['room.read', 'meter.read', 'meter.record'];
 
 export interface HousekeeperContext {
     uid: string;

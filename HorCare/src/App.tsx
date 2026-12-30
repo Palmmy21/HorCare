@@ -10,7 +10,7 @@ import { OPEN_VIEW_EVENT } from './utils/openView';
 import { useAuth } from './hooks/useAuth';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase/config';
-import { isHousekeeperUid, signOutHousekeeper } from './hooks/useHousekeepers';
+import { isHousekeeperUid, signOutHousekeeper, useHousekeeperFeatures } from './hooks/useHousekeepers';
 import { useFirestore } from './hooks/useFirestore';
 import { useBuildings } from './hooks/useBuildings';
 import { useMembership } from './hooks/useMembership';
@@ -311,6 +311,8 @@ function App() {
 
   // what the owner allowed this housekeeper (rates on the meter page); read live from her own record
   const maidGrants = useMyRoomGrants(maidSession);
+  // the owner's plan decides AI meter reading for her too (the app cannot read the owner's profile in her session)
+  const maidFeatures = useHousekeeperFeatures(maidSession);
 
   /** A team member asks the owner to delete a room (only the owner deletes; api/_housekeeper-rooms.ts). */
   const requestRoomDelete = async (room: Room) => {
@@ -1754,8 +1756,9 @@ function App() {
             getPreviousBill={getPreviousBill}
             onMonthChange={handleMonthChange}
             buildingId={activeBuildingId ?? undefined}
-            canUseMeterPhoto={isPlusOrAbove(planProfile?.license ?? 'free')}
+            canUseMeterPhoto={maidSession ? maidFeatures.meterPhoto : isPlusOrAbove(planProfile?.license ?? 'free')}
             ownerUid={maidSession ? undefined : orgUid}
+            photoOwnerUid={maidSession?.owner_uid}
             // rates are the owner's; staff or a housekeeper only when the owner allowed it. /api/rates checks and audits it
             onSaveRates={(maidSession ? maidGrants.includes('rates.update') : staffPermissions === null || staffPermissions.includes('rates.update')) ? saveRates : undefined}
             unitName={terms.unitName}
