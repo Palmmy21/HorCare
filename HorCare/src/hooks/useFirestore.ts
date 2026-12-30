@@ -344,11 +344,12 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
     }), [config.room_rent, config.building_type, config.market_config?.default_rent_cycle]);
 
     /** One room. A refusal (the plan's room limit, a lost connection) is shown here; returns undefined then. */
-    const addRoom = useCallback(async (roomNumber: string) => {
+    /** `extra`: what the room gets from where it was added, e.g. the building (ตึก) the owner is looking at. */
+    const addRoom = useCallback(async (roomNumber: string, extra: Partial<Room> = {}) => {
         if (!userPath) return;
         try {
-            const [roomId] = await createRooms([{ ...newRoomDefaults(), room_number: roomNumber }]);
-            const newRoom: Room = { ...newRoomDefaults(), id: roomId, room_number: roomNumber };
+            const [roomId] = await createRooms([{ ...newRoomDefaults(), ...extra, room_number: roomNumber }]);
+            const newRoom: Room = { ...newRoomDefaults(), ...extra, id: roomId, room_number: roomNumber };
             logActivity({
                 action: 'CREATE', resourceType: 'room', resourceId: roomId,
                 resourceLabel: `Room ${roomNumber}`, after: { room_number: roomNumber, rent_amount: newRoom.rent_amount },

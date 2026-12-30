@@ -47,3 +47,27 @@ export function monthStatsOf(rooms: WingRoom[], bills: WingBill[], month: string
 export function validWing(saved: string | null | undefined, rooms: WingRoom[]): string | null {
     return saved && wingsOf(rooms).includes(saved) && hasWings(rooms) ? saved : null;
 }
+
+/**
+ * What a room added while one building is on screen must carry so it shows there: its building. Without it the new
+ * room exists but is hidden from that building's view, and adding it again is refused as a duplicate.
+ */
+export function newRoomInWing(wing: string | null): { building_name?: string } {
+    return wing ? { building_name: wing } : {};
+}
+
+/**
+ * The words for "that room number is taken" when the taken room may be outside what is on screen: where it is, and
+ * how to see it. `shownIds` are the rooms on screen; `view` names the view ("ตึก นิแดง"), null for the whole branch.
+ */
+export function takenRoomMessage(
+    number: string, everyRoom: { id: string; room_number: string; building_name?: string }[], shownIds: Set<string>,
+    view: string | null, unitName = 'ห้อง',
+): string | null {
+    const key = number.trim().toLowerCase();
+    const same = everyRoom.find(r => String(r.room_number ?? '').trim().toLowerCase() === key);
+    if (!same) return null;
+    if (shownIds.has(same.id) || !view) return `${unitName} ${same.room_number} มีอยู่แล้ว`;
+    const where = clean(same.building_name) ? `อยู่ที่${wingLabel(clean(same.building_name))}` : 'แต่ยังไม่ได้ระบุตึก';
+    return `${unitName} ${same.room_number} มีอยู่แล้ว ${where} ตอนนี้แสดงเฉพาะ${view} กดเลือกดูทั้งหมดด้านบนเพื่อดูและแก้ไข`;
+}

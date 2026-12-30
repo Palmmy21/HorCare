@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { takenRoomMessage } from '../../shared/wings';
 import { ROOM_RATE_FIELDS } from '../../shared/permissions';
 import RoomDeleteRequests from '../Cleaning/RoomDeleteRequests';
 import toast from 'react-hot-toast';
@@ -44,6 +45,12 @@ interface RoomManagementProps {
     /** A room's own rates (rates.update); without it the edit form does not save them. */
     canEditRates?: boolean;
     onRequestDelete?: (room: Room) => void;
+    /** Every room of the branch, when `rooms` is only one building (ตึก) or category: room numbers are unique across all. */
+    allRooms?: Room[];
+    /** What a new room gets from the current view (its building / category), so it shows where it was added. */
+    newRoomFields?: Partial<Room>;
+    /** The current view in words, e.g. "ตึก นิแดง" (null = the whole branch). */
+    viewLabel?: string | null;
 }
 
 /** Without the right to set rates, a room's own rates are left as they are (firestore.rules refuses them too). */
@@ -73,7 +80,11 @@ export default function RoomManagement({
     canDelete = canManage,
     canEditRates = canManage,
     onRequestDelete,
+    allRooms,
+    newRoomFields = {},
+    viewLabel = null,
 }: RoomManagementProps) {
+    const everyRoom = allRooms ?? rooms;
     const terms = getWorkspaceTerms(config?.building_type);
     // markets open on the stall board (who is on which stall, book one); everything else on the table
     const [layout, setLayout] = useState<'board' | 'table'>(terms.isMarket ? 'board' : 'table');
@@ -116,9 +127,10 @@ export default function RoomManagement({
         if (!newRoomNumber.trim()) return;
         if (atRoomLimit) return;
 
-        // Check for duplicate
-        if (rooms.some(r => r.room_number === newRoomNumber.trim())) {
-            toast.error(`${terms.unitName} ${newRoomNumber.trim()} มีอยู่แล้ว`);
+        // Room numbers are unique in the whole branch, not only in the building on screen
+        const taken = takenRoomMessage(newRoomNumber, everyRoom, new Set(rooms.map(r => r.id)), viewLabel, terms.unitName);
+        if (taken) {
+            toast.error(taken, { duration: 8000 });
             return;
         }
 
@@ -188,7 +200,8 @@ export default function RoomManagement({
                 <ImportSheetModal
                     uid={uid}
                     buildingId={buildingId}
-                    rooms={rooms}
+                    rooms={everyRoom}
+                    newRoomFields={newRoomFields}
                     remainingSlots={Math.max(0, maxRooms - rooms.length)}
                     unitName={terms.unitName}
                     onBulkCreate={onBulkCreate}
@@ -199,7 +212,9 @@ export default function RoomManagement({
             )}
             {showBulk && onBulkCreate && onSaveConfig && (
                 <BulkRoomModal
-                    existingRooms={rooms}
+                    existingRooms={everyRoom}
+                    defaultBuildingName={typeof newRoomFields.building_name === 'string' ? newRoomFields.building_name : ''}
+                    defaultCategory={newRoomFields.unit_category ?? undefined}
                     config={config}
                     remainingSlots={Math.max(0, maxRooms - rooms.length)}
                     unitName={terms.unitName}
@@ -788,7 +803,7 @@ export default function RoomManagement({
                     <RoomEditModal
                         key={room.id}
                         room={room}
-                        rooms={rooms}
+                        rooms={everyRoom}
                         config={config}
                         commonFees={commonFees}
                         onSave={canEditRates ? onUpdateRoom : (id, updates) => onUpdateRoom(id, withoutRates(updates))}

@@ -20,6 +20,8 @@ interface Props {
     remainingSlots: number;
     unitName: string;
     onBulkCreate: (rooms: Partial<Room>[]) => Promise<{ created: number; ids?: string[] }>;
+    /** What a new room gets when the file does not say (the building / category on screen). */
+    newRoomFields?: Partial<Room>;
     onUpdateRoom: (roomId: string, updates: Partial<Room>) => Promise<void>;
     onClose: () => void;
     onDone: (result: { created: number; updated: number; tenants: number; skipped: string[] }) => void;
@@ -34,7 +36,7 @@ const READ_ERRORS: Record<string, string> = {
 const ROOM_FIELDS = ['unit_category', 'floor', 'building_name', 'rent_amount', 'deposit_amount', 'area_sqm', 'current_meter_elec', 'current_meter_water'] as const;
 
 /** Import rooms (and their tenants) from any Excel / CSV: the AI matches the columns, the owner checks, then saves. */
-export default function ImportSheetModal({ uid, buildingId, rooms, remainingSlots, unitName, onBulkCreate, onUpdateRoom, onClose, onDone }: Props) {
+export default function ImportSheetModal({ uid, buildingId, rooms, remainingSlots, unitName, onBulkCreate, onUpdateRoom, onClose, onDone, newRoomFields = {} }: Props) {
     const [rows, setRows] = useState<string[][] | null>(null);
     const [fileName, setFileName] = useState('');
     const [mapping, setMapping] = useState<ColumnMapping>([]);
@@ -85,7 +87,7 @@ export default function ImportSheetModal({ uid, buildingId, rooms, remainingSlot
             const skipped = fresh.slice(remainingSlots).map(r => r.room_number);
 
             // 1. new rooms in one go, existing rooms updated with the columns the file has
-            const created = allowed.length ? await onBulkCreate(allowed.map(r => ({ room_number: r.room_number, ...roomFields(r) }))) : { created: 0, ids: [] };
+            const created = allowed.length ? await onBulkCreate(allowed.map(r => ({ ...newRoomFields, room_number: r.room_number, ...roomFields(r) }))) : { created: 0, ids: [] };
             const roomIdOf = new Map<string, string>();
             allowed.forEach((r, i) => { const id = created.ids?.[i]; if (id) roomIdOf.set(r.room_number, id); });
             let updated = 0;

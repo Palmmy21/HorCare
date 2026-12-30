@@ -28,10 +28,10 @@ import { HIDDEN_VIEWS } from './shared/erpModules';
 import { PLAN_LABELS, planKindOf } from './shared/floorPlan';
 import { isAdminUser } from './shared/admin';
 import { setAuditContext, logActivity, logActivityAsync } from './utils/auditLog';
-import { billsInWing, hasWings, monthStatsOf, roomsInWing, validWing, wingsOf } from './shared/wings';
+import { billsInWing, hasWings, monthStatsOf, roomsInWing, newRoomInWing, validWing, wingLabel, wingsOf } from './shared/wings';
 import WingBar from './components/Building/WingBar';
 import CategoryBreakdown from './components/Building/CategoryBreakdown';
-import { UNIT_CATEGORY_LABELS, categoriesInUse, categoryOf, unitHasMeters, type UnitCategory } from './shared/unitCategory';
+import { UNIT_CATEGORY_LABELS, categoriesInUse, categoryOf, defaultCategoryFor, unitHasMeters, type UnitCategory } from './shared/unitCategory';
 // Core pages — always needed, load eagerly
 import Dashboard from './components/Dashboard/Dashboard';
 import QuickStart from './components/Dashboard/QuickStart';
@@ -647,6 +647,12 @@ function App() {
     return activeCat ? inWing.filter(r => categoryOf(r, config?.building_type) === activeCat) : inWing;
   }, [rooms, activeWing, activeCat, config?.building_type]);
   const scopedBills = useMemo(() => (scoped ? billsInWing(bills, scopedRooms) : bills), [scoped, bills, scopedRooms]);
+  // a room added while one building / category is on screen belongs to it, so it shows where it was added
+  const newRoomFields = useMemo<Partial<Room>>(() => ({
+    ...newRoomInWing(activeWing),
+    ...(activeCat && activeCat !== defaultCategoryFor(config?.building_type) ? { unit_category: activeCat } : {}),
+  }), [activeWing, activeCat, config?.building_type]);
+  const viewLabel = [activeWing ? wingLabel(activeWing) : '', activeCat ? UNIT_CATEGORY_LABELS[activeCat] : ''].filter(Boolean).join(' · ') || null;
   const scopedStats = scoped ? monthStatsOf(scopedRooms, scopedBills, currentMonth) : stats;
   const scopedMonthBills = scoped ? scopedBills.filter(b => b.month === currentMonth) : monthBills;
   // units without meters (land…) are billed rent-only, so the meter rounds never list them
@@ -1664,7 +1670,7 @@ function App() {
             rooms={scopedRooms}
             config={config}
             commonFees={commonFees}
-            onAddRoom={addRoom}
+            onAddRoom={n => addRoom(n, newRoomFields)}
             onBulkCreate={addRoomsBulk}
             onSaveConfig={saveConfig}
             onUpdateRoom={updateRoom}
@@ -1679,6 +1685,9 @@ function App() {
             canCreate={staffPermissions === null || staffPermissions.includes('room.create')}
             canDelete={staffPermissions === null}
             canEditRates={staffPermissions === null || staffPermissions.includes('rates.update')}
+            allRooms={rooms}
+            newRoomFields={newRoomFields}
+            viewLabel={viewLabel}
             onRequestDelete={staffPermissions === null ? undefined : requestRoomDelete}
           />
         )}

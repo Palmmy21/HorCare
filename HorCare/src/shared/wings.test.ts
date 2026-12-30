@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { billsInWing, hasWings, monthStatsOf, roomsInWing, validWing, wingLabel, wingsOf } from './wings';
+import { newRoomInWing, takenRoomMessage } from './wings';
 
 const rooms = [
   { id: 'a1', building_name: 'A', is_active: true },
@@ -41,5 +42,34 @@ describe('buildings within a property', () => {
     expect(validWing('C', rooms)).toBeNull();
     expect(validWing('A', [{ id: '1', building_name: 'A' }])).toBeNull();
     expect(validWing(null, rooms)).toBeNull();
+  });
+});
+
+// พี่เมย์'s report (Dec 30, 2026): in the branch's "นิแดง" view, adding room 16 said it already existed, though the list
+// showed no 16. The first try had made a room with no building, hidden from that view; the second was a duplicate.
+describe('adding a room while one building is on screen', () => {
+  const branch = [
+    { id: 'r12', room_number: 'ห้อง-12', building_name: 'นิแดง' },
+    { id: 'r13', room_number: 'ห้อง-13', building_name: 'นิแดง' },
+    { id: 'x1', room_number: '101', building_name: 'โกดัง' },
+  ];
+
+  it('the new room carries the building, so it shows in that view', () => {
+    const added = { id: 'r16', room_number: '16', ...newRoomInWing('นิแดง') };
+    expect(roomsInWing([...branch, added], 'นิแดง').map(r => r.id)).toContain('r16');
+    // before the fix it had no building and the view lost it
+    expect(roomsInWing([...branch, { id: 'r16', room_number: '16' }], 'นิแดง').map(r => r.id)).not.toContain('r16');
+    expect(newRoomInWing(null)).toEqual({});
+  });
+
+  it('a taken number says where the room is when the view hides it', () => {
+    const everyRoom = [...branch, { id: 'r16', room_number: '16' }];
+    const shown = new Set(roomsInWing(everyRoom, 'นิแดง').map(r => r.id));
+    expect(takenRoomMessage('16', everyRoom, shown, 'ตึก นิแดง')).toBe('ห้อง 16 มีอยู่แล้ว แต่ยังไม่ได้ระบุตึก ตอนนี้แสดงเฉพาะตึก นิแดง กดเลือกดูทั้งหมดด้านบนเพื่อดูและแก้ไข');
+    expect(takenRoomMessage(' 101 ', everyRoom, shown, 'ตึก นิแดง')).toContain('อยู่ที่ตึก โกดัง');
+    expect(takenRoomMessage('ห้อง-12', everyRoom, shown, 'ตึก นิแดง')).toBe('ห้อง ห้อง-12 มีอยู่แล้ว');
+    expect(takenRoomMessage('17', everyRoom, shown, 'ตึก นิแดง')).toBeNull();
+    // "16" and "ห้อง-16" are different numbers
+    expect(takenRoomMessage('16', [{ id: 'a', room_number: 'ห้อง-16', building_name: 'นิแดง' }], new Set(), 'ตึก นิแดง')).toBeNull();
   });
 });

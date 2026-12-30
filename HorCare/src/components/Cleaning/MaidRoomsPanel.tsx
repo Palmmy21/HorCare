@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { wingLabel, wingsOf } from '../../shared/wings';
 import { collection, onSnapshot } from 'firebase/firestore';
 import { Building2, Clock, Pencil, Plus, Search, Trash2, X } from 'lucide-react';
 import { toast } from 'react-hot-toast';
@@ -130,6 +131,7 @@ export default function MaidRoomsPanel({ session, grants, unitName = 'ห้อ�
         <RoomForm
           session={session}
           room={editing === 'new' ? null : editing}
+          wings={wingsOf(rooms)}
           unitName={unitName}
           onClose={() => setEditing(null)}
         />
@@ -138,7 +140,7 @@ export default function MaidRoomsPanel({ session, grants, unitName = 'ห้อ�
   );
 }
 
-function RoomForm({ session, room, unitName, onClose }: { session: HousekeeperSession; room: Room | null; unitName: string; onClose: () => void }) {
+function RoomForm({ session, room, wings, unitName, onClose }: { session: HousekeeperSession; room: Room | null; wings: string[]; unitName: string; onClose: () => void }) {
   const mode = room ? 'update' : 'create';
   const fields = housekeeperFields(mode);
   const [values, setValues] = useState<Record<string, string>>(() => {
@@ -203,6 +205,12 @@ function RoomForm({ session, room, unitName, onClose }: { session: HousekeeperSe
                 <span style={{ display: 'block', fontSize: '0.9rem', fontWeight: 600, marginBottom: '0.3rem', color: '#29435E' }}>
                   {label}{k === 'room_number' && !room ? ' *' : ''}
                 </span>
+                {k === 'building_name' && wings.length > 0 ? (
+                  <select value={values[k]} onChange={e => setValues(v => ({ ...v, [k]: e.target.value }))} style={inputStyle}>
+                    <option value="">ไม่ระบุตึก</option>
+                    {[...new Set([...wings, values[k]].filter(Boolean))].map(w => <option key={w} value={w}>{wingLabel(w)}</option>)}
+                  </select>
+                ) : (
                 <input
                   value={values[k]}
                   onChange={e => setValues(v => ({ ...v, [k]: e.target.value }))}
@@ -210,6 +218,7 @@ function RoomForm({ session, room, unitName, onClose }: { session: HousekeeperSe
                   placeholder={spec.kind === 'money' && !room ? 'เว้นว่าง = ตามค่าเริ่มต้นของหอ' : spec.kind === 'meter' ? 'เว้นว่าง = 0' : ''}
                   style={inputStyle}
                 />
+                )}
               </label>
             );
           })}

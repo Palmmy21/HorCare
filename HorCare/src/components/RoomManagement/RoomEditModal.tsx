@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
+import { normalizeRoomNumber } from '../../utils/bulkRooms';
+import { wingsOf } from '../../shared/wings';
 import {
     X, Check, Home, Building2, Store, Zap, Droplets, Globe, Sparkles, Receipt, Users, Minus, Plus,
     MessageCircle, Link2Off, Loader2, Gauge, Wallet, CalendarClock,
@@ -31,6 +33,8 @@ export default function RoomEditModal({ room, rooms, config, commonFees, onSave,
     const [roomType, setRoomType] = useState<'dormitory' | 'commercial'>(room.room_type || 'dormitory');
     const [tenantCount, setTenantCount] = useState(room.tenant_count || 1);
     const [zone, setZone] = useState(room.zone || '');
+    const [buildingName, setBuildingName] = useState(room.building_name || '');
+    const [floor, setFloor] = useState(room.floor || '');
     const [stallSize, setStallSize] = useState(room.stall_size || '');
     const [businessType, setBusinessType] = useState(room.business_type || '');
     const [elecRate, setElecRate] = useState(room.custom_electricity_rate?.toString() || '');
@@ -50,7 +54,9 @@ export default function RoomEditModal({ room, rooms, config, commonFees, onSave,
     const [confirmUnlink, setConfirmUnlink] = useState(false);
 
     const trimmedNumber = roomNumber.trim();
-    const duplicate = trimmedNumber !== room.room_number && rooms.some(r => r.id !== room.id && r.room_number === trimmedNumber);
+    // numbers are unique in the whole branch (rooms holds every building), compared as the server does
+    const duplicate = trimmedNumber !== room.room_number
+        && rooms.some(r => r.id !== room.id && normalizeRoomNumber(String(r.room_number ?? '')) === normalizeRoomNumber(trimmedNumber));
     const canSave = !!trimmedNumber && !duplicate && !saving;
 
     const amenityKeys = useMemo(() => {
@@ -71,6 +77,8 @@ export default function RoomEditModal({ room, rooms, config, commonFees, onSave,
             room_type: roomType,
             tenant_count: tenantCount || 1,
             zone: zone.trim() || undefined,
+            building_name: buildingName.trim(),
+            floor: floor.trim(),
             stall_size: stallSize.trim() || undefined,
             business_type: businessType.trim() || undefined,
             custom_electricity_rate: elecRate.trim() && !isNaN(Number(elecRate)) ? Number(elecRate) : null,
@@ -200,6 +208,21 @@ export default function RoomEditModal({ room, rooms, config, commonFees, onSave,
                                     <span>มีมิเตอร์ไฟ/น้ำของตัวเอง</span>
                                 </span>
                                 <span className="re-hint">{hasMeters ? 'จดมิเตอร์และคิดค่าน้ำไฟตามปกติ' : 'ไม่ต้องจดมิเตอร์ ออกบิลเฉพาะค่าเช่า+ค่าบริการ'}</span>
+                            </label>
+                        </div>
+
+                        <div className="re-grid">
+                            <label className="re-field">
+                                <span className="re-label">ตึก / อาคาร</span>
+                                <input className="form-input" value={buildingName} onChange={e => setBuildingName(e.target.value)} placeholder="เช่น A หรือ นิแดง" list="re-building-options" />
+                                <datalist id="re-building-options">
+                                    {wingsOf(rooms).map(w => <option key={w} value={w} />)}
+                                </datalist>
+                                <span className="re-hint">ใช้แยกดูทีละตึกในสาขาเดียวกัน เว้นว่างได้</span>
+                            </label>
+                            <label className="re-field">
+                                <span className="re-label">ชั้น</span>
+                                <input className="form-input" value={floor} onChange={e => setFloor(e.target.value)} placeholder="เช่น 1" />
                             </label>
                         </div>
 

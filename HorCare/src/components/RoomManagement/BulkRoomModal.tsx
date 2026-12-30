@@ -18,6 +18,9 @@ interface BulkRoomModalProps {
     onCreate: (rooms: Partial<Room>[]) => Promise<{ created: number }>;
     onSaveConfig: (config: DormConfig) => Promise<void>;
     onClose: () => void;
+    /** The building (ตึก) / category on screen: new rooms start in it, so they show where they were added. */
+    defaultBuildingName?: string;
+    defaultCategory?: UnitCategory;
 }
 
 const PATTERN_ERRORS: Record<Exclude<PatternError, null>, string> = {
@@ -28,15 +31,15 @@ const PATTERN_ERRORS: Record<Exclude<PatternError, null>, string> = {
 };
 
 export default function BulkRoomModal({
-    existingRooms, config, remainingSlots, unitName, onCreate, onSaveConfig, onClose,
+    existingRooms, config, remainingSlots, unitName, onCreate, onSaveConfig, onClose, defaultBuildingName = '', defaultCategory,
 }: BulkRoomModalProps) {
     const [start, setStart] = useState('101');
     const [end, setEnd] = useState('120');
     const [prefix, setPrefix] = useState('');
     const [padWidth, setPadWidth] = useState('0');
-    const [buildingName, setBuildingName] = useState('');
+    const [buildingName, setBuildingName] = useState(defaultBuildingName);
     const [floor, setFloor] = useState('');
-    const [category, setCategory] = useState<UnitCategory>(defaultCategoryFor(config.building_type));
+    const [category, setCategory] = useState<UnitCategory>(defaultCategory ?? defaultCategoryFor(config.building_type));
     const [roomType, setRoomType] = useState<'dormitory' | 'commercial'>(
         config.building_type === 'commercial' ? 'commercial' : 'dormitory',
     );
