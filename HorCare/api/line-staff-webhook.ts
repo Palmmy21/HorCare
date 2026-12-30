@@ -16,13 +16,10 @@ import { isStaffLinkCode, redeemStaffLink } from './_work-orders.js';
 import { handleStaffChat, staffHelp } from './_staff-registration.js';
 import { handleOwnerCommand, redeemOwnerLink } from './_owner-line.js';
 import { isOwnerLinkCode } from '../src/shared/ownerCommands.js';
-import { issuePortalLink } from './_staff-portal.js';
+import { staffAnswer, staffGuideUrl, type PageCommand } from './_menu-open.js';
 import { staffIdentity, syncStaffMenu, type LineIdentity } from './_staff-menu.js';
-import { appBaseUrl } from './_app-url.js';
 import { handleGroupEvent } from './_line-groups.js';
-import {
-    ADMIN_ONLY, METER_HOUSEKEEPING_ONLY, NOT_LINKED, linkCard, parseStaffCommand, quickLabels, type StaffCommand,
-} from '../src/shared/staffBot.js';
+import { linkCard, parseStaffCommand, quickLabels } from '../src/shared/staffBot.js';
 
 export const config = {
     api: { bodyParser: false },   // the signature is computed over the raw body
@@ -48,41 +45,12 @@ const FAILURES: Record<string, string> = {
     staff_unavailable: '⚠️ บัญชีพนักงานนี้ถูกปิดใช้งาน กรุณาติดต่อผู้จัดการ',
 };
 
-const guideCard = () => linkCard('📖 คู่มือการใช้งาน', 'วิธีลงทะเบียน รับงาน ส่งงาน และจดมิเตอร์ มีรูปประกอบทุกขั้นตอน', 'เปิดคู่มือ', `${appBaseUrl()}/?guide=staff`);
+const guideCard = () => linkCard('📖 คู่มือการใช้งาน', 'วิธีลงทะเบียน รับงาน ส่งงาน และจดมิเตอร์ มีรูปประกอบทุกขั้นตอน', 'เปิดคู่มือ', staffGuideUrl());
 
-/** The answer to a rich-menu button, by who is asking. Every link is made for this person at this moment. */
-async function answerCommand(cmd: Exclude<StaffCommand, 'help' | 'guide' | 'register'>, lineUserId: string, who: LineIdentity): Promise<object[]> {
-    const app = appBaseUrl();
-    const isHousekeeper = who.staff.some(s => s.staff.role === 'housekeeping');
-
-    if (cmd === 'all_jobs' || cmd === 'team') {
-        if (!who.admin) return [say(who.staff.length > 0 ? ADMIN_ONLY : NOT_LINKED, quickLabels(who.menu))];
-        return [cmd === 'team'
-            ? linkCard('👥 ทีมงาน', 'อนุมัติช่างและแม่บ้านที่ลงทะเบียน ดู QR ลงทะเบียน และรายชื่อทีมงาน', 'เปิดหน้าทีมงาน', `${app}/?view=operations&tab=team`)
-            : linkCard('📋 งานทั้งหมด', 'ใบงานซ่อมและงานทำความสะอาดของทุกคน มอบหมายงานและตรวจรับงาน', 'เปิดหน้างาน', `${app}/?view=operations`)];
-    }
-
-    if (cmd === 'meter') {
-        if (who.admin) return [linkCard('🔢 จดมิเตอร์', 'เปิดหน้าจดมิเตอร์น้ำ-ไฟในแอป HorCare', 'เปิดหน้าจดมิเตอร์', `${app}/?view=recording`)];
-        if (who.staff.length === 0) return [say(NOT_LINKED, quickLabels(who.menu))];
-        if (!isHousekeeper) return [say(METER_HOUSEKEEPING_ONLY, quickLabels(who.menu))];
-        const url = await issuePortalLink(lineUserId);
-        return url
-            ? [linkCard('🔢 จดมิเตอร์', 'กดปุ่มด้านล่าง เลือกห้อง แล้วพิมพ์เลขมิเตอร์หรือถ่ายรูปมิเตอร์', 'เปิดหน้าจดมิเตอร์', `${url}&go=meter`)]
-            : [say(NOT_LINKED)];
-    }
-
-    // jobs | submit
-    if (who.staff.length === 0) {
-        return who.admin
-            ? [linkCard('📋 งานทั้งหมด', 'ใบงานซ่อมและงานทำความสะอาดของทุกคน', 'เปิดหน้างาน', `${app}/?view=operations`)]
-            : [say(NOT_LINKED, quickLabels(who.menu))];
-    }
-    const url = await issuePortalLink(lineUserId);
-    if (!url) return [say(NOT_LINKED)];
-    return [cmd === 'submit'
-        ? linkCard('📷 ส่งงาน', 'กดปุ่มด้านล่าง ถ่ายรูปงาน แล้วกด "งานเสร็จแล้ว"', 'เปิดงานถัดไป', `${url}&go=next`)
-        : linkCard('📋 งานของฉัน', 'งานทั้งหมดที่คุณได้รับ กดที่งานเพื่อดูรายละเอียด', 'เปิดงานของฉัน', url)];
+/** The answer to a rich-menu word, by who is asking (the same answer a LIFF button opens directly, api/_menu-open.ts). */
+async function answerCommand(cmd: PageCommand, lineUserId: string, who: LineIdentity): Promise<object[]> {
+    const a = await staffAnswer(cmd, lineUserId, who);
+    return a.kind === 'card' ? [linkCard(a.title, a.body, a.label, a.url)] : [say(a.text, a.menu ? quickLabels(a.menu) : [])];
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
