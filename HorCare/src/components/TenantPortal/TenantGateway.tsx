@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import horcareLogo from '../../assets/horcare_logo.png';
 import { ClipboardList, AlertTriangle, Building2, Smartphone, CheckCircle2, Hourglass, Wrench, Sparkles } from 'lucide-react';
 import { JOIN_TITLES_TH, isLiffId, type JoinKind } from '../../shared/joinCodes';
+import { isMenuTarget, type MenuOpenResult } from '../../shared/menuOpen';
 
 interface JoinResponse {
   kind: JoinKind; ok: boolean; outcome?: string; message: string; place?: string;
@@ -25,6 +26,8 @@ type GatewayState =
   | { status: 'choose'; code: string; roomNumber: string; currentRooms: string[]; busy: boolean; join?: boolean }
   /** A property's staff sign-up QR: who are you? */
   | { status: 'staff_form'; code: string; place?: string; busy: boolean; error?: string }
+  /** A rich-menu button with nothing to open (a short answer): shown big, with one button back to the chat. */
+  | { status: 'menu_text'; title: string; text: string }
   | { status: 'error'; message: string };
 
 const LIFF_ID = import.meta.env.VITE_LIFF_ID as string | undefined;
@@ -182,9 +185,12 @@ export default function TenantGateway() {
         const params = new URLSearchParams(window.location.search);
         const roomCode = params.get('room');
         const joinCode = params.get('join');
+        // ?open=<target>: a rich-menu button that opens its page at once (src/shared/menuOpen.ts)
+        const openParam = params.get('open');
+        const openTarget = isMenuTarget(openParam) ? openParam : null;
 
         // a phone camera may open the QR in the browser; LINE Login still proves who is scanning
-        if (!window.liff.isInClient() && !roomCode && !joinCode) {
+        if (!window.liff.isInClient() && !roomCode && !joinCode && !openTarget) {
           setState({ status: 'no_liff' });
           return;
         }
@@ -200,6 +206,26 @@ export default function TenantGateway() {
           const next = nextFromJoin(joinCode, status, data);
           if (next !== 'navigated') setState(next);
           return;
+        }
+
+        // a rich-menu button: ask where it goes for this person, then go (the portal goes the usual way, below)
+        if (openTarget && openTarget !== 'portal') {
+          const res = await fetch('/api/liff-join', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'open', access_token: window.liff.getAccessToken(), to: openTarget }),
+          });
+          const data = await res.json().catch(() => null) as MenuOpenResult | null;
+          if (!res.ok || !data) {
+            setState({ status: 'error', message: 'เปิดเมนูไม่สำเร็จ กรุณากดปุ่มเมนูอีกครั้ง' });
+            return;
+          }
+          if (data.kind === 'url' && /^https?:\/\//.test(data.url)) { window.location.replace(data.url); return; }
+          if (data.kind === 'text') { setState({ status: 'menu_text', title: data.title, text: data.text }); return; }
+          if (data.kind !== 'portal') {
+            setState({ status: 'error', message: 'เปิดเมนูไม่สำเร็จ กรุณากดปุ่มเมนูอีกครั้ง' });
+            return;
+          }
         }
 
         if (roomCode) {
@@ -440,6 +466,27 @@ export default function TenantGateway() {
               เพิ่มเพื่อน LINE
             </a>
           )}
+        </div>
+      </div>
+    );
+  }
+
+  // ── A rich-menu button's short answer ──
+  if (state.status === 'menu_text') {
+    const backToChat = () => {
+      if (window.liff?.isInClient?.()) window.liff.closeWindow();
+      else window.history.back();
+    };
+    return (
+      <div style={cardStyle}>
+        <img src={horcareLogo} alt="HorCare" style={{ width: 64, height: 64, borderRadius: 16, marginBottom: '1.25rem' }} />
+        <div style={{ ...boxStyle, textAlign: 'left' }}>
+          <h2 style={{ fontWeight: 800, color: '#102A43', margin: '0 0 0.75rem', fontSize: '1.4rem', textAlign: 'center' }}>{state.title}</h2>
+          <p style={{ color: '#29435E', fontSize: '1.05rem', lineHeight: 1.7, margin: 0, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{state.text}</p>
+          <button type="button" onClick={backToChat}
+            style={{ width: '100%', marginTop: '1.5rem', padding: '1rem', borderRadius: 14, border: 'none', background: '#0A6CC2', color: '#fff', fontFamily: 'inherit', fontSize: '1.1rem', fontWeight: 700, cursor: 'pointer' }}>
+            กลับไปที่แชท
+          </button>
         </div>
       </div>
     );

@@ -9,9 +9,11 @@
  *   housekeeping  แม่บ้าน                                               งานของฉัน · จดมิเตอร์ · ส่งงาน · ช่วยเหลือ
  *   admin         ผู้ดูแล / แอดมิน (a linked HorCare account)            งานทั้งหมด · ทีมงาน · จดมิเตอร์ · ช่วยเหลือ
  *
- * Every button sends a word the webhook understands (src/shared/staffBot.ts); the answer is a card with one big button
- * made for that person, so no link is ever baked into a menu. Few, large buttons: many of the people using them rarely
- * use apps.
+ * Every button opens its page at once: it is a link to HorCare's LIFF app (https://liff.line.me/<VITE_LIFF_ID>?open=…),
+ * which proves who tapped and goes straight to the page made for that person (src/shared/menuOpen.ts, api/_menu-open.ts).
+ * No message is sent, so nobody waits for the bot. The words still work when typed (src/shared/staffBot.ts).
+ * Without VITE_LIFF_ID (or with --words) the buttons send the words instead, as before.
+ * Few, large buttons: many of the people using them rarely use apps.
  *
  * Usage (Node 18+). Deploy the server first: until it runs this code, linked staff would be left on the register menu.
  *   node scripts/setup-staff-rich-menu.mjs --render      draw rich-menu/staff-<menu>.png for every menu (needs Chrome or Edge)
@@ -19,6 +21,7 @@
  *   LINE_STAFF_CHANNEL_ACCESS_TOKEN=… node scripts/setup-staff-rich-menu.mjs             install: create all four, make
  *                                         "register" the default, delete the menus this script made before
  *   … --keep-old                          leave the previous menus in place
+ *   … --words                             buttons send words (the old way) even when VITE_LIFF_ID is set
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -77,12 +80,24 @@ const MENUS = {
     ] },
 };
 
+/** The page each button opens (a target of src/shared/menuOpen.ts), by the word it used to send. */
+const OPEN = {
+    'ลงทะเบียน': 'register', 'คู่มือ': 'guide', 'ช่วยเหลือ': 'help', 'งานของฉัน': 'jobs', 'ส่งงาน': 'submit',
+    'จดมิเตอร์': 'meter', 'งานทั้งหมด': 'all_jobs', 'ทีมงาน': 'team',
+};
+const LIFF_ID = /^\d+-[A-Za-z0-9]+$/.test(process.env.VITE_LIFF_ID ?? '') ? process.env.VITE_LIFF_ID : null;
+const useLinks = () => !!LIFF_ID && !process.argv.includes('--words');
+const actionOf = t => {
+    const open = OPEN[t.text];
+    if (!open) throw new Error(`no page for the button "${t.text}"`);
+    return useLinks()
+        ? { type: 'uri', label: t.label, uri: `https://liff.line.me/${LIFF_ID}?open=${open}` }
+        : { type: 'message', label: t.label, text: t.text };
+};
+
 const menuPayload = menu => ({
     size: { width: W, height: H }, selected: true, name: nameOf(menu), chatBarText: MENUS[menu].chatBarText,
-    areas: MENUS[menu].tiles.map(t => ({
-        bounds: { x: t.x, y: t.y, width: t.w, height: t.h },
-        action: { type: 'message', label: t.label, text: t.text },
-    })),
+    areas: MENUS[menu].tiles.map(t => ({ bounds: { x: t.x, y: t.y, width: t.w, height: t.h }, action: actionOf(t) })),
 });
 
 // ── drawing ──────────────────────────────────────────────────────────────────
@@ -172,6 +187,7 @@ try {
 
     const info = await line('GET', '/info');
     console.log(`OA: ${info.displayName} (${info.basicId})`);
+    console.log(useLinks() ? `buttons open their page at once (LIFF ${LIFF_ID})` : 'buttons send words (no VITE_LIFF_ID, or --words)');
     for (const menu of menus) await line('POST', '/richmenu/validate', menuPayload(menu));
     console.log(`${menus.length} menu definitions are valid`);
     if (args.has('--dry-run')) process.exit(0);
@@ -193,7 +209,7 @@ try {
     } else {
         for (const m of mine) { await line('DELETE', `/richmenu/${m.richMenuId}`); console.log(`deleted previous menu ${m.name} (${m.richMenuId})`); }
     }
-    console.log('done. Linked staff move to their own menu the next time they tap or type anything.');
+    console.log('done. Linked staff move to their own menu the next time they tap a button or type anything.');
 } catch (e) {
     console.error(e.message);
     process.exit(1);

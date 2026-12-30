@@ -5,6 +5,7 @@
  *                                  knows the scanner on that code's OA, or — with none set up — the chat with the code.
  *   POST /api/liff-join  config    { team }                       → the team's LIFF id (the page initialises with it)
  *                        join      { access_token, code, team?, mode?, form? }
+ *                        open      { access_token, to }           → where a rich-menu button goes (api/_menu-open.ts)
  *
  * The LIFF page proves who is scanning with a LINE access token; it is checked with LINE, and must come from the LINE
  * Login channel of the LIFF app that was opened: HorCare's (one provider for the tenant, vendor, Maintenance and Staff
@@ -18,6 +19,7 @@ import { isLineFriend, linePush, resolveLineToken, runInLineChannel, staffLineTo
 import { loadTeamOa, propertyOaId, teamLiffById, teamLiffOf } from './_line-oa.js';
 import { isLiffId, joinKind, normalizeJoinCode, type JoinKind } from '../src/shared/joinCodes.js';
 import { isBindMode } from '../src/shared/lineRooms.js';
+import { isMenuTarget } from '../src/shared/menuOpen.js';
 
 export const config = { maxDuration: 30 };
 
@@ -88,7 +90,7 @@ async function openJoin(req: VercelRequest, res: VercelResponse) {
     res.redirect(302, url);
 }
 
-interface Body { action?: 'config' | 'join'; team?: unknown; access_token?: unknown; code?: unknown; mode?: unknown; form?: { role?: unknown; name?: unknown; phone?: unknown } }
+interface Body { action?: 'config' | 'join' | 'open'; team?: unknown; access_token?: unknown; code?: unknown; to?: unknown; mode?: unknown; form?: { role?: unknown; name?: unknown; phone?: unknown } }
 
 export interface JoinResponse {
     kind: JoinKind;
@@ -146,6 +148,30 @@ async function join(req: VercelRequest, res: VercelResponse, body: Body) {
 
     const out = await runJoin(kind, code, lineUserId, target, body);
     res.status(200).json(out);
+}
+
+/**
+ * A rich-menu button opened the LIFF page (?open=<target>): who tapped is proven with the LINE access token, then the
+ * answer is the chat's answer to that button's word, as a place to go. Only HorCare's own LIFF app: its LINE user ids
+ * are the ones the Maintenance, Staff, tenant and vendor OAs know.
+ */
+async function openMenu(req: VercelRequest, res: VercelResponse, body: Body) {
+    const limited = await rateLimit(req, 'liff_join:open_menu', 600, 3600);
+    if (!limited.ok) { res.status(429).json({ error: 'too_many_requests' }); return; }
+    const token = body.access_token;
+    if (typeof token !== 'string' || !token || token.length > 2000 || !isMenuTarget(body.to)) { res.status(400).json({ error: 'invalid_input' }); return; }
+    const { lineUserFromAccessToken } = await import('./_portal.js');
+    let lineUserId: string | null;
+    try {
+        lineUserId = await lineUserFromAccessToken(token);
+    } catch {
+        res.status(503).json({ error: 'liff_not_configured' });
+        return;
+    }
+    if (!lineUserId) { res.status(401).json({ error: 'invalid_token' }); return; }
+    const { menuOpen } = await import('./_menu-open.js');
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).json(await menuOpen(body.to, lineUserId));
 }
 
 async function runJoin(kind: JoinKind, code: string, lineUserId: string, t: Target, body: Body): Promise<JoinResponse> {
@@ -250,5 +276,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         return;
     }
     if (body.action === 'join') { await join(req, res, body); return; }
+    if (body.action === 'open') { await openMenu(req, res, body); return; }
     res.status(400).json({ error: 'unknown_action' });
 }

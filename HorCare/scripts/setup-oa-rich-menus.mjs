@@ -10,8 +10,13 @@
  *   pos      "HorCare Staff" (POS Care, collectors) token: LINE_POS_CHANNEL_ACCESS_TOKEN
  *            เปิด POS Care / ยอดวันนี้ · ร้านหยุดวันนี้ · ปิดยอด
  *
- * Every button sends a word the webhook understands (src/shared/tenantBot.ts, src/shared/posCare.ts), so no link is ever
- * baked into a menu. One menu per OA, set as its default.
+ * A button that leads to a page opens it at once: it is a link to HorCare's LIFF app
+ * (https://liff.line.me/<VITE_LIFF_ID>?open=…), which proves who tapped and goes straight to the page made for that person
+ * (src/shared/menuOpen.ts, api/_menu-open.ts). บิล · พอร์ทัล · แจ้งซ่อม open the portal, ประกาศ shows the latest notices,
+ * and every POS Care button opens. Buttons that ARE the chat still send their word: ส่งสลิป (the photo is sent in the
+ * chat), ช่วยเหลือ (calls a person and answers in the chat), แจ้งหยุด (a date picker in the chat), and the walk-in menu.
+ * Typed words keep working (src/shared/tenantBot.ts, src/shared/posCare.ts). Without VITE_LIFF_ID (or with --words)
+ * every button sends its word, as before. One menu per OA, set as its default.
  *
  * Usage (Node 18+):
  *   node scripts/setup-oa-rich-menus.mjs --render                 draw scripts/rich-menu/oa-<name>.png (needs Chrome or Edge)
@@ -21,6 +26,7 @@
  *   node scripts/setup-oa-rich-menus.mjs walkin                   (the walk-in menu: sets its alias, leaves the default alone;
  *                                                                   once installed, running again does nothing — --force replaces it)
  *   node scripts/setup-oa-rich-menus.mjs pos
+ *   … --words                                                       every button sends its word, even with VITE_LIFF_ID set
  */
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -101,11 +107,26 @@ const MENUS = {
 };
 
 const pngOf = name => join(OUT, `oa-${name}.png`);
+/** The page a button opens (a target of src/shared/menuOpen.ts), per menu and the word it used to send. Not listed: it sends the word. */
+const OPEN = {
+    tenant: { 'บิล': 'portal', 'พอร์ทัล': 'portal', 'แจ้งซ่อม': 'portal', 'ประกาศ': 'news' },
+    market: { 'บิล': 'portal', 'พอร์ทัล': 'portal', 'ประกาศ': 'news' },
+    walkin: {},
+    pos: { 'เปิด POS Care': 'pos_open', 'ยอดวันนี้': 'pos_today', 'ร้านหยุดวันนี้': 'pos_closed', 'ปิดยอด': 'pos_close' },
+};
+const LIFF_ID = /^\d+-[A-Za-z0-9]+$/.test(process.env.VITE_LIFF_ID ?? '') ? process.env.VITE_LIFF_ID : null;
+const useLinks = () => !!LIFF_ID && !process.argv.includes('--words');
+const actionOf = (name, t) => {
+    const open = OPEN[name]?.[t.text];
+    return open && useLinks()
+        ? { type: 'uri', label: t.label.slice(0, 20), uri: `https://liff.line.me/${LIFF_ID}?open=${open}` }
+        : { type: 'message', label: t.label.slice(0, 20), text: t.text };
+};
 const payload = name => {
     const m = MENUS[name];
     return {
         size: { width: W, height: H }, selected: true, name: m.name, chatBarText: m.chatBarText,
-        areas: m.tiles.map(t => ({ bounds: { x: t.x, y: t.y, width: t.w, height: t.h }, action: { type: 'message', label: t.label.slice(0, 20), text: t.text } })),
+        areas: m.tiles.map(t => ({ bounds: { x: t.x, y: t.y, width: t.w, height: t.h }, action: actionOf(name, t) })),
     };
 };
 
@@ -190,6 +211,7 @@ try {
     if (image.length > 1024 * 1024) throw new Error('Image is over LINE\'s 1 MB limit.');
     const info = await line('GET', '/info');
     console.log(`OA: ${info.displayName} (${info.basicId})`);
+    console.log(useLinks() ? `buttons with a page open it at once (LIFF ${LIFF_ID})` : 'buttons send words (no VITE_LIFF_ID, or --words)');
     await line('POST', '/richmenu/validate', payload(name));
     console.log('menu definition is valid');
     if (args.includes('--dry-run')) process.exit(0);
