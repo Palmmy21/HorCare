@@ -17,8 +17,8 @@ const LINE_A = 'U' + 'a'.repeat(32);
 let tokenChannel = '123';
 let tokenValid = true;
 const fetchMock = vi.fn(async (url: string) => {
-    const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async () => JSON.stringify(body), headers: new Headers() });
-    if (url.includes('/oauth2/v2.1/verify')) return tokenValid ? ok({ client_id: tokenChannel, expires_in: 600 }) : { ok: false, status: 400, json: async () => ({}), text: async () => '' };
+    const ok = (body: unknown) => ({ ok: true, status: 200, json: async () => body, text: async (): Promise<string> => JSON.stringify(body), headers: new Headers() });
+    if (url.includes('/oauth2/v2.1/verify')) return tokenValid ? ok({ client_id: tokenChannel, expires_in: 600 }) : { ok: false, status: 400, json: async () => ({}), text: async (): Promise<string> => '' };
     if (url.endsWith('/v2/profile')) return ok({ userId: LINE_A, displayName: 'Malee' });
     if (url.includes('/richmenu/list')) return ok({ richmenus: [] });
     return ok({});

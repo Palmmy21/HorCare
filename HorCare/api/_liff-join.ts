@@ -170,7 +170,6 @@ async function openMenu(req: VercelRequest, res: VercelResponse, body: Body) {
     }
     if (!lineUserId) { res.status(401).json({ error: 'invalid_token' }); return; }
     const { menuOpen } = await import('./_menu-open.js');
-    res.setHeader('Cache-Control', 'no-store');
     res.status(200).json(await menuOpen(body.to, lineUserId));
 }
 
