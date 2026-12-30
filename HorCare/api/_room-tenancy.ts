@@ -1,10 +1,13 @@
 /**
  * /api/room-tenancy — which rooms had a tenant in a month, for the meter page and the billing screen.
  *
- *   month      { owner_uid, building_id, month }
- *     → { month, keeps_tenants, rooms: { [room_id]: { state, why } } }
- *     Only that: no names, dates or contracts. A housekeeper records meters but may not read tenants, so this route is
- *     how her screen knows an empty room. Anyone who may see the property's rooms may ask.
+ *   month      { owner_uid, building_id, month, stays? }
+ *     → { month, keeps_tenants, rooms: { [room_id]: { state, why } }, stays?: { [room_id]: { from, to } } }
+ *     No names, contracts or dates. A housekeeper records meters but may not read tenants, so this route is how her
+ *     screen knows an empty room. Anyone who may see the property's rooms may ask.
+ *     `stays` (asked for with stays: true) is the one exception, and only where the owner bills rent by the day
+ *     (config.prorate_rent) and the caller records meters (or may read tenants anyway): for rooms lived in for part of this month, the first and last
+ *     day to bill, cut to the month. It is what the bill itself then says (rent_prorate). Left out = not to be guessed.
  *
  *   to_reading { owner_uid, building_id, bill_ids }
  *     Bills saved for rooms that turned out to be empty: the bill becomes a meter reading only (src/shared/meterReading.ts)
@@ -22,6 +25,7 @@ import { errorInfo } from '../src/shared/errorInfo.js';
 import { lateFeeFineId } from '../src/shared/lateFee.js';
 import { ZERO_AMOUNTS } from '../src/shared/meterReading.js';
 import { keepsTenants, monthTenancy, type MonthLease, type MonthTenancy, type MonthTenancyInput } from '../src/shared/monthTenancy.js';
+import { stayInMonth } from '../src/shared/prorate.js';
 import { postedSources, type JournalEntry, type Ledger } from '../src/shared/ledger.js';
 import { todayTh } from '../src/shared/market.js';
 import type { ProfileFacts } from '../src/shared/roomOccupancy.js';
@@ -57,23 +61,27 @@ async function leasesOf(owner: string, buildingId: string): Promise<{ leases: Le
 }
 
 /** Every active room's tenancy in the month. When the leases could not be read, "empty" is not certain: it is asked. */
-export async function buildingTenancy(owner: string, buildingId: string, month: string, today = todayTh()): Promise<{ rooms: Map<string, MonthTenancy>; keepsTenants: boolean }> {
+export async function buildingTenancy(owner: string, buildingId: string, month: string, today = todayTh()): Promise<{ rooms: Map<string, MonthTenancy>; keepsTenants: boolean; stays: Map<string, { from: string; to: string }> }> {
     const base = `users/${owner}/buildings/${buildingId}`;
     const [roomsSnap, tenantsSnap, leasing] = await Promise.all([
         db.collection(`${base}/rooms`).get(), db.collection(`${base}/tenants`).get(), leasesOf(owner, buildingId),
     ]);
     const profiles = new Map(tenantsSnap.docs.map(d => [d.id, d.data() as ProfileFacts]));
     const rooms = new Map<string, MonthTenancy>();
+    const stays = new Map<string, { from: string; to: string }>(); // rooms lived in for part of the month (shared/prorate.ts)
     for (const d of roomsSnap.docs) {
         const r = d.data() as MonthTenancyInput['room'] & { is_active?: boolean };
         if (r.is_active === false) continue;
+        const p = profiles.get(d.id);
+        const part = p && stayInMonth(month, { from: p.move_in_date, to: p.expected_move_out });
+        if (part) stays.set(d.id, part);
         const t = monthTenancy({
             leases: leasing.leases.filter(l => l.room_id === d.id), reservations: leasing.reservations.filter(x => x.room_id === d.id),
-            profile: profiles.get(d.id) ?? null, room: r,
+            profile: p ?? null, room: r,
         }, month, today);
         rooms.set(d.id, !leasing.checked && (t.state === 'vacant' || t.state === 'none') ? { state: 'ask', why: 'unchecked' } : t);
     }
-    return { rooms, keepsTenants: keepsTenants(rooms.values()) };
+    return { rooms, keepsTenants: keepsTenants(rooms.values()), stays };
 }
 
 export type ToReadingError = 'not_found' | 'already_reading' | 'locked' | 'paid' | 'slip_pending' | 'fine_paid' | 'has_tenant' | 'failed';
@@ -134,16 +142,25 @@ async function inBooks(owner: string, buildingId: string, bills: StoredBill[]): 
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (req.method !== 'POST') { res.status(405).json({ error: 'method_not_allowed' }); return; }
-    const body = (req.body ?? {}) as { action?: unknown; owner_uid?: unknown; building_id?: unknown; month?: unknown; bill_ids?: unknown };
+    const body = (req.body ?? {}) as { action?: unknown; owner_uid?: unknown; building_id?: unknown; month?: unknown; stays?: unknown; bill_ids?: unknown };
     const ownerUid = typeof body.owner_uid === 'string' ? body.owner_uid : '';
     const buildingId = typeof body.building_id === 'string' ? body.building_id : '';
     if (!ownerUid || !buildingId || ownerUid.includes('/') || buildingId.includes('/')) { res.status(400).json({ error: 'invalid_input' }); return; }
 
     if (body.action === 'month') {
         if (typeof body.month !== 'string' || !MONTH_RE.test(body.month)) { res.status(400).json({ error: 'invalid_input' }); return; }
-        if (!(await authorize(req, res, { ownerUid, buildingId, permission: 'room.read', housekeeper: true }))) return;
-        const t = await buildingTenancy(ownerUid, buildingId, body.month);
-        res.status(200).json({ month: body.month, keeps_tenants: t.keepsTenants, rooms: Object.fromEntries(t.rooms) });
+        const caller = await authorize(req, res, { ownerUid, buildingId, permission: 'room.read', housekeeper: true });
+        if (!caller) return;
+        const wantsStays = body.stays === true && (caller.permissions.includes('meter.record') || caller.permissions.includes('tenant.read'));
+        const [t, cfg] = await Promise.all([
+            buildingTenancy(ownerUid, buildingId, body.month),
+            wantsStays ? db.doc(`users/${ownerUid}/buildings/${buildingId}/data/config`).get() : null,
+        ]);
+        const byDays = (cfg?.data() as { prorate_rent?: boolean } | undefined)?.prorate_rent === true;
+        res.status(200).json({
+            month: body.month, keeps_tenants: t.keepsTenants, rooms: Object.fromEntries(t.rooms),
+            ...(byDays ? { stays: Object.fromEntries(t.stays) } : {}),
+        });
         return;
     }
 

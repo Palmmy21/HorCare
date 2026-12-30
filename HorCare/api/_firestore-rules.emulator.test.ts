@@ -265,6 +265,9 @@ describe.skipIf(!EMULATOR)('firestore.rules (emulator)', () => {
         it('may record meters like a meter reader', async () => {
             const m = maid();
             await assertSucceeds(updateDoc(doc(m, `${A}/bills/b1`), { curr_elec: 155, total_bill: 4040 }));
+            // rent by the day: the note of the days is set with the rent, and cleared when the whole month is billed again
+            await assertSucceeds(updateDoc(doc(m, `${A}/bills/b1`), { room_rent: 1700, rent_prorate: { days: 17, days_in_month: 31, full_rent: 3100, from: '2026-10-15', to: '2026-10-31' }, total_bill: 2640 }));
+            await assertSucceeds(updateDoc(doc(m, `${A}/bills/b1`), { room_rent: 3100, rent_prorate: deleteField(), total_bill: 4040 }));
             await assertFails(updateDoc(doc(m, `${A}/bills/b1`), { payment_status: 'paid' }));
             await assertSucceeds(updateDoc(doc(m, `${A}/rooms/r1`), { current_meter_elec: 155 }));
         });

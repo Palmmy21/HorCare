@@ -107,6 +107,38 @@ describe('month', () => {
     });
 });
 
+describe('month, for rent billed by the day', () => {
+    const stays = async (uid: string, over: object = {}) => ((await ask(uid, { stays: true, ...over })).body as { stays?: object }).stays;
+    beforeEach(() => {
+        seed(`${B}/data/config`, { room_rent: 3100, prorate_rent: true });
+        seed(`${B}/tenants/r2`, { full_name: 'นายสมศักดิ์', phone: '0899999999', move_in_date: '2026-12-15', contract_end_date: '2027-12-14' });
+        seed(`${B}/tenants/r4`, { full_name: 'นางสาวมาลี', move_in_date: '2025-03-02', expected_move_out: '2026-12-10' });
+        seed(`${B}/tenants/r9`, { full_name: 'ห้องปิด', move_in_date: '2026-12-20' });
+    });
+    const DECEMBER = { r2: { from: '2026-12-15', to: '2026-12-31' }, r4: { from: '2026-12-01', to: '2026-12-10' } };
+
+    it('everyone on the meter page gets the same days: owner, manager, finance, technician, housekeeper', async () => {
+        for (const uid of [OWNER, 'mgr', 'fin', 'tech', 'hk-1']) expect(await stays(uid)).toEqual(DECEMBER);
+        expect(await stays('hk-1', { month: '2027-01' })).toEqual({});
+    });
+
+    it('gives a housekeeper the days of that month only, nothing else about the tenant', async () => {
+        const res = await ask('hk-1', { stays: true });
+        expect(JSON.stringify(res.body)).not.toMatch(/สมชาย|สมศักดิ์|มาลี|ห้องปิด|08\d{8}|2025-03-02|2027-12-14|2026-01-01|2026-11-30/);
+    });
+
+    it('nothing when the setting is off, or when not asked for', async () => {
+        expect((await ask('hk-1')).body).not.toHaveProperty('stays');
+        seed(`${B}/data/config`, { room_rent: 3100, prorate_rent: false });
+        for (const uid of [OWNER, 'hk-1']) expect(await stays(uid)).toBeUndefined();
+    });
+
+    it('another building\'s housekeeper is refused', async () => {
+        addAuthUser('hk-2', '', 'hk', { hk_owner: OWNER, hk_building: 'bld-B', hk_maid: 'm1', hk_ver: 2 });
+        expect((await ask('hk-2', { stays: true })).statusCode).toBe(403);
+    });
+});
+
 describe('to_reading', () => {
     it('keeps the readings, zeroes the money, withdraws the late fee, and audits the bill as it was', async () => {
         bill('r2', { adjustments: [{ id: 'a', label: 'ค่าขยะ', amount: 50 }], total_bill: 3166, is_notified: true, line_sent_at: '2026-12-28T01:00:00Z', line_sent_total: 3166, due_date: '2027-01-05' });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { prorateRent, proratedAmount } from './prorate';
+import { monthRent, prorateRent, proratedAmount, stayInMonth } from './prorate';
 
 describe('prorateRent', () => {
   it('bills the days from a mid-month move-in', () => {
@@ -23,5 +23,32 @@ describe('prorateRent', () => {
     expect(prorateRent(3500, '2026-10', { from: '2026-10-20', to: '2026-10-05' })).toBeNull(); // inconsistent dates
     expect(prorateRent(0, '2026-10', { from: '2026-10-20' })).toBeNull();
     expect(proratedAmount(3500, null)).toBe(3500);
+  });
+});
+
+describe('stayInMonth', () => {
+  it('gives only the days of a part-month stay, cut to the month, and the same rent as the full dates', () => {
+    expect(stayInMonth('2026-12', { from: '2026-12-15' })).toEqual({ from: '2026-12-15', to: '2026-12-31' });
+    expect(stayInMonth('2026-12', { from: '2025-03-02', to: '2026-12-10' })).toEqual({ from: '2026-12-01', to: '2026-12-10' });
+    for (const stay of [null, {}, { from: '2026-12-01' }, { from: '2025-01-09', to: '2027-02-01' }, { from: '2027-01-15' }, { from: '2026-12-20', to: '2026-12-05' }]) {
+      expect(stayInMonth('2026-12', stay)).toBeNull();
+    }
+    const full = { from: '2025-03-02', to: '2026-12-10' };
+    expect(prorateRent(3100, '2026-12', stayInMonth('2026-12', full))).toEqual(prorateRent(3100, '2026-12', full));
+  });
+});
+
+describe('monthRent', () => {
+  const of = (over: object) => monthRent({ fullRent: 3100, roomId: 'r1', month: '2026-12', byDays: true, stays: { r1: { from: '2026-12-15', to: '2026-12-31' } }, ...over });
+  it('bills the days stayed, and the whole month for a room that is not listed', () => {
+    expect(of({})).toMatchObject({ rent: 1700, prorate: { days: 17, days_in_month: 31, full_rent: 3100 } });
+    expect(of({ roomId: 'r2' })).toEqual({ rent: 3100, prorate: null });
+  });
+  it('is not known while the days have not been read, never the full rent', () => {
+    expect(of({ stays: undefined })).toBeNull();
+    expect(of({ stays: undefined, fullRent: 0 })).toEqual({ rent: 0, prorate: null }); // no rent on this bill: nothing to wait for
+  });
+  it('with the setting off it is the full rent, whatever is known', () => {
+    for (const byDays of [false, undefined]) for (const stays of [undefined, { r1: { from: '2026-12-15' } }]) expect(of({ byDays, stays })).toEqual({ rent: 3100, prorate: null });
   });
 });

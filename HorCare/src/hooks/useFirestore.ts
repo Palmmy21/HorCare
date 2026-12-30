@@ -1,6 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
-    collection, doc, setDoc, addDoc, updateDoc, deleteDoc, onSnapshot, query, where, orderBy, serverTimestamp, runTransaction
+    collection, doc, setDoc, addDoc, updateDoc, deleteDoc, deleteField, onSnapshot, query, where, orderBy, serverTimestamp, runTransaction
 } from 'firebase/firestore';
 import { db } from '../firebase/config';
 import { logActivity, diffFields } from '../utils/auditLog';
@@ -627,7 +627,10 @@ export function useFirestore(userId: string | null, buildingId: string | null, a
             const withExtras = metered.adjustments ? metered : { ...metered, total_bill: metered.total_bill + adjustmentsTotal(cur) };
             // a bill made from a reading is issued now: its due date counts from today, not from the day the meter was read
             const issuedAt = cur && isReadingOnly(cur) === isReadingOnly(bill) ? cur.created_at ?? bill.created_at : bill.created_at;
-            tx.set(billRef, { ...withExtras, created_at: issuedAt }, { merge: true });
+            // billed at the full rent now: a "part of the month" note left from the bill before would contradict it, and
+            // the next recalculation would go by it
+            const wholeMonth = cur?.rent_prorate && !bill.rent_prorate ? { rent_prorate: deleteField() } : {};
+            tx.set(billRef, { ...withExtras, created_at: issuedAt, ...wholeMonth }, { merge: true });
             tx.update(doc(db, userPath, 'rooms', bill.room_id), {
                 current_meter_elec: bill.curr_elec,
                 current_meter_water: bill.curr_water

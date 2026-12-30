@@ -4,8 +4,8 @@ import { FileText, Loader2, X, CheckCircle2 } from 'lucide-react';
 import { toast } from 'react-hot-toast';
 import type { DormConfig, MonthlyBill, Room } from '../../types';
 import { formatCurrency, formatMonthThai } from '../../utils/calculations';
-import { useTenantStays } from '../../hooks/useTenantStays';
-import { prorateRent, proratedAmount } from '../../shared/prorate';
+import type { MonthTenancies } from '../../hooks/useMonthTenancy';
+import { monthRent } from '../../shared/prorate';
 
 interface Props {
     rooms: Room[];
@@ -15,8 +15,8 @@ interface Props {
     vacantIds?: Set<string>;
     config: DormConfig;
     month: string;
-    uid?: string;
-    buildingId?: string;
+    /** The month's part-month stays, for rent by the day (config.prorate_rent). */
+    tenancy: Pick<MonthTenancies, 'status' | 'rooms' | 'stays' | 'reload'>;
     unitName: string;
     onCreate: (items: { room: Room; rent: number; prorate?: MonthlyBill['rent_prorate'] }[], month: string) => Promise<{ created: number; skipped: number }>;
     onClose: () => void;
@@ -27,17 +27,18 @@ interface Props {
  * rent + the room's fees for every chosen unit that has no bill yet. They then go out like any bill (ส่ง LINE),
  * show in the tenant portal, can be paid in parts, and are reminded / fined when late.
  */
-export default function RentBillModal({ rooms, bills, vacantIds, config, month, uid, buildingId, unitName, onCreate, onClose }: Props) {
-    const stays = useTenantStays(config.prorate_rent ? uid : null, buildingId);
+export default function RentBillModal({ rooms, bills, vacantIds, config, month, tenancy, unitName, onCreate, onClose }: Props) {
+    const { stays } = tenancy;
     const billed = useMemo(() => new Set(bills.filter(b => b.month === month).map(b => b.room_id)), [bills, month]);
     const rows = useMemo(() => rooms
         .filter(r => r.is_active !== false && !billed.has(r.id))
         .sort((a, b) => a.room_number.localeCompare(b.room_number, 'th', { numeric: true }))
         .map(room => {
             const full = rentOnMeterBill(config, room);
-            const prorate = config.prorate_rent ? prorateRent(full, month, stays[room.id]) : null;
-            return { room, full, prorate, rent: proratedAmount(full, prorate) };
+            return { room, ...(monthRent({ fullRent: full, roomId: room.id, month, byDays: config.prorate_rent, stays }) ?? { rent: full, prorate: null }) };
         }), [rooms, billed, config, month, stays]);
+    // rent by the day, and a room's days are not known (yet): nothing is issued at a rent that may be wrong
+    const daysUnread = !!config.prorate_rent && (!stays || rows.some(r => !tenancy.rooms[r.room.id]));
     const [chosen, setChosen] = useState<Set<string> | null>(null); // null = every room with a tenant
     const isChosen = (id: string) => (chosen ? chosen.has(id) : !vacantIds?.has(id));
     const picked = rows.filter(r => isChosen(r.room.id));
@@ -74,6 +75,16 @@ export default function RentBillModal({ rooms, bills, vacantIds, config, month, 
                         ไม่ต้องจดมิเตอร์ คิดค่าเช่า + ค่าส่วนกลาง/ค่าที่จอดของแต่ละ{unitName} ไม่มีค่าไฟ/ค่าน้ำ
                         ถ้าจดมิเตอร์ทีหลัง บิลจะคิดค่าน้ำไฟเพิ่มให้เอง
                     </p>
+                    {daysUnread && rows.length > 0 && (
+                        <div className="vacancy-line is-ask" role="status">
+                            {tenancy.status === 'loading' ? <p>กำลังเช็กวันเข้าอยู่ของแต่ละ{unitName}...</p> : (
+                                <>
+                                    <p><strong>เช็กวันเข้าอยู่ไม่ได้</strong> หอนี้คิดค่าเช่าตามวันที่อยู่จริง จึงยังออกบิลไม่ได้</p>
+                                    <div className="vacancy-actions"><button type="button" className="btn btn-outline btn-sm" onClick={tenancy.reload}>ลองใหม่</button></div>
+                                </>
+                            )}
+                        </div>
+                    )}
                     {rows.length === 0 ? (
                         <div className="rb-empty"><CheckCircle2 size={28} aria-hidden /><p>ทุก{unitName}มีบิลเดือนนี้แล้ว</p></div>
                     ) : (
@@ -102,7 +113,7 @@ export default function RentBillModal({ rooms, bills, vacantIds, config, month, 
                 <div className="modal-footer">
                     <button type="button" className="btn btn-secondary" onClick={onClose} disabled={busy}>ยกเลิก</button>
                     {rows.length > 0 && (
-                        <button type="button" className="btn btn-primary" onClick={() => void create()} disabled={busy || picked.length === 0}>
+                        <button type="button" className="btn btn-primary" onClick={() => void create()} disabled={busy || daysUnread || picked.length === 0}>
                             {busy && <Loader2 size={16} className="pp-spin" aria-hidden />} ออกบิล {picked.length} {unitName}
                         </button>
                     )}

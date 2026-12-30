@@ -15,9 +15,8 @@ import { cardVacancy, type CardVacancy, type RoomMode } from '../../shared/month
 import { isReadingOnly, isRecorded, readingDoc } from '../../shared/meterReading';
 import { logActivity } from '../../utils/auditLog';
 import type { RoomMeterContext, RoomReadings } from '../../utils/meterBatch';
-import type { Room, DormConfig, MonthlyBill, CommonFee, RentProrate } from '../../types';
-import { useTenantStays } from '../../hooks/useTenantStays';
-import { prorateRent, proratedAmount } from '../../shared/prorate';
+import type { Room, DormConfig, MonthlyBill, CommonFee } from '../../types';
+import { monthRent } from '../../shared/prorate';
 import {
     calculateFullBill,
     formatCurrency,
@@ -162,22 +161,23 @@ export default function MeterRecording({
 
     const draftKey = `${DRAFT_PREFIX}${buildingId || 'local'}_${currentMonth}`;
 
-    // Rent for this month: monthly rooms only (term/daily rent is billed elsewhere), prorated for a mid-month
-    // move-in or move-out when the property turns that on (Settings → บิล).
-    const stays = useTenantStays(config.prorate_rent ? ownerUid : null, buildingId);
     // photo reading only needs the owner's id (the server checks the plan and who may record); it reads no tenant data
     const aiOwner = ownerUid ?? photoOwnerUid;
-    const rentFor = (room: Room): { rent: number; prorate: RentProrate | null } => {
-        const full = rentOnMeterBill(config, room);
-        const prorate = config.prorate_rent ? prorateRent(full, currentMonth, stays[room.id]) : null;
-        return { rent: proratedAmount(full, prorate), prorate };
-    };
 
     // ── Empty rooms: their meters are read too, but nobody is billed (shared/monthTenancy.ts, shared/meterReading.ts) ──
     // Only where the meter bill carries the rent. Markets and hotels collect rent apart and their stalls / rooms change
     // hands by the day, so a month's "tenant" means nothing there: their meter bills stay as they were.
     const tenancyApplies = collectionStyleOf(config) === 'monthly' && !!propertyOwnerUid;
-    const tenancy = useMonthTenancy(propertyOwnerUid, buildingId, currentMonth, tenancyApplies);
+    // Rent by the day for a mid-month move-in / move-out, where the property turns that on (Settings → บิล). The days come
+    // from the server for everyone, so the bill is the same whoever reads the meters: housekeepers and technicians may not
+    // read tenants.
+    const byDays = !!config.prorate_rent && tenancyApplies;
+    const tenancy = useMonthTenancy(propertyOwnerUid, buildingId, currentMonth, tenancyApplies, byDays);
+    /** The days are not known (yet): no room with rent is billed meanwhile, or a part-month one would pay the full rent. */
+    const daysRead = (roomId: string) => !!tenancy.stays && !!tenancy.rooms[roomId]; // a room added since then was not in the answer
+    const daysUnread = byDays && rooms.some(r => r.is_active && !daysRead(r.id));
+    /** Rent for this month: monthly rooms only (term/daily rent is billed elsewhere). null = has to wait for the days. */
+    const rentFor = (room: Room) => monthRent({ fullRent: rentOnMeterBill(config, room), roomId: room.id, month: currentMonth, byDays, stays: daysRead(room.id) ? tenancy.stays : undefined });
     // what the person answered this visit, per month and room; once saved, the month's document says it
     const [picked, setPicked] = useState<Record<string, RoomMode>>({});
     const pickKey = (roomId: string) => `${currentMonth}:${roomId}`;
@@ -191,11 +191,13 @@ export default function MeterRecording({
         });
     };
 
-    /** The document to save: the month's bill, or for an empty room its reading. */
-    const monthDoc = (room: Room, r: { prevElec: number; currElec: number; prevWater: number; currWater: number }, mode: RoomMode): MonthlyBill => {
+    /** The document to save: the month's bill, or for an empty room its reading. null = its rent is not known yet. */
+    const monthDoc = (room: Room, r: { prevElec: number; currElec: number; prevWater: number; currWater: number }, mode: RoomMode): MonthlyBill | null => {
         const now = new Date().toISOString();
         if (mode === 'vacant') return readingDoc(room, currentMonth, r, now);
-        const { rent, prorate } = rentFor(room);
+        const charged = rentFor(room);
+        if (!charged) return null;
+        const { rent, prorate } = charged;
         const { electricityRate, waterConfig, electricityConfig } = getEffectiveRates(room, config);
         const calc = calculateFullBill(r.prevElec, r.currElec, r.prevWater, r.currWater, config, rent, room.tenant_count, electricityRate, waterConfig,
             roomFees(commonFees, room), room.common_fee_overrides, currentMonth, electricityConfig);
@@ -329,6 +331,7 @@ export default function MeterRecording({
             prevElec: parseInt(state.prevElec) || 0, currElec: parseInt(state.currElec) || 0,
             prevWater: parseInt(state.prevWater) || 0, currWater: parseInt(state.currWater) || 0,
         }, mode);
+        if (!bill) return; // the button waits for it too
 
         // แสดง loading
         setSavingRooms(prev => ({ ...prev, [roomId]: true }));
@@ -352,6 +355,7 @@ export default function MeterRecording({
     // ── Save all rooms at once ─────────────────────────────────────────────────
     /** `answers` = what the person just chose in the question below; without it, rooms still undecided are asked about first. */
     const handleSaveAll = async (answers?: Record<string, RoomMode>) => {
+        if (daysUnread) return; // the button waits for it too
         const chosen = answers ? { ...picked, ...answers } : picked;
         const activeRooms = rooms.filter(r => r.is_active);
         const ready = activeRooms.filter(room => {
@@ -390,6 +394,7 @@ export default function MeterRecording({
                 prevWater: parseInt(state.prevWater) || 0, currWater: parseInt(state.currWater) || 0,
             }, mode);
             try {
+                if (!bill) throw new Error('rent_unknown');
                 await onSaveBill(bill);
                 removeDraft(draftKey, room.id);
                 setRecordingState(prev => ({ ...prev, [room.id]: { ...prev[room.id], isSaved: true } }));
@@ -440,15 +445,16 @@ export default function MeterRecording({
                 && validateReading(prevWater, parseInt(currWater)).valid;
 
             const mode = saveModeOf(room);
-            // both readings, but nobody has said yet whether the room is empty: kept in the form like a missing reading
-            if (!complete || mode === 'ask') {
+            const bill = complete && mode !== 'ask'
+                ? monthDoc(room, { prevElec, currElec: parseInt(currElec), prevWater, currWater: parseInt(currWater) }, mode) : null;
+            // both readings, but nobody has said yet whether the room is empty, or its rent has to wait: kept in the form like a missing reading
+            if (!bill) {
                 setRecordingState(prev => ({ ...prev, [r.roomId]: next }));
                 result.drafts++;
                 savedRooms.push(room.room_number);
                 continue;
             }
 
-            const bill = monthDoc(room, { prevElec, currElec: parseInt(currElec), prevWater, currWater: parseInt(currWater) }, mode);
             try {
                 await onSaveBill(bill);
                 removeDraft(draftKey, r.roomId);
@@ -606,20 +612,22 @@ export default function MeterRecording({
         const elecValidation = state.currElec ? validateReading(prevElec, currElec) : { valid: true };
         const waterValidation = state.currWater ? validateReading(prevWater, currWater) : { valid: true };
 
-        const { rent: effectiveRentPreview, prorate: prorateInfo } = rentFor(room);
+        const charged = rentFor(room);
+        const { rent: effectiveRentPreview, prorate: prorateInfo } = charged ?? { rent: 0, prorate: null };
         const { electricityRate: roomElecRate, waterConfig: roomWaterCfg, electricityConfig: roomElecCfg } = getEffectiveRates(room, config);
 
         // Calculate preview
         const vacancy = vacancyOf(room);
         const readingOnly = !!vacancy && !vacancy.billed && vacancy.mode === 'vacant';
         const undecided = !vacancy || (!vacancy.billed && vacancy.mode === 'ask');
-        const calculation = state.currElec && state.currWater && !readingOnly && !undecided
+        const rentWaits = !charged && !readingOnly;
+        const calculation = state.currElec && state.currWater && !readingOnly && !undecided && !rentWaits
             ? calculateFullBill(prevElec, currElec, prevWater, currWater, config, effectiveRentPreview, room.tenant_count, roomElecRate, roomWaterCfg, roomFees(commonFees, room), room.common_fee_overrides, currentMonth, roomElecCfg)
             : null;
 
         // prevElec/prevWater อาจเป็น '' (แทน 0) ถือว่า valid — ตรวจแค่ currElec/currWater ต้องกรอก
         const readingsOk = state.currElec !== '' && state.currWater !== '' && elecValidation.valid && waterValidation.valid;
-        const canSave = readingsOk && !undecided;
+        const canSave = readingsOk && !undecided && !rentWaits;
 
         // Values for the meter shown on the active tab
         const isElec = meterTab === 'elec';
@@ -763,7 +771,7 @@ export default function MeterRecording({
                     <VacancyLine
                         v={state.isLocked ? { ...vacancy, canSwitch: false, arrived: false } : vacancy}
                         unitName={unitName}
-                        disabled={isSaving || state.isLocked}
+                        disabled={isSaving || state.isLocked || (vacancy.arrived && !charged)}
                         onPick={m => setPicked(p => ({ ...p, [pickKey(room.id)]: m }))}
                         onBill={() => { setPicked(p => ({ ...p, [pickKey(room.id)]: 'tenant' })); void handleSave(room.id, getBillForRoom(room.id, currentMonth)); }}
                     />
@@ -869,6 +877,7 @@ export default function MeterRecording({
                                 {!state.isLocked && otherMissing && currValue !== ''
                                     ? (isElec ? 'รอจดค่าน้ำ' : 'รอจดค่าไฟ')
                                     : readingsOk && undecided ? (vacancy ? 'เลือกก่อนว่ามีผู้เช่าไหม' : 'กำลังเช็กผู้เช่า...')
+                                    : readingsOk && rentWaits ? (tenancy.status === 'loading' ? 'กำลังเช็กวันเข้าอยู่...' : 'รอเช็กวันเข้าอยู่')
                                     : readingOnly ? 'บันทึกเลขมิเตอร์' : 'บันทึก'}
                             </>
                         )}
@@ -1011,9 +1020,11 @@ export default function MeterRecording({
                 <VacancyAskModal rooms={asking.rooms} others={asking.others} unitName={unitName}
                     onSave={m => void handleSaveAll(Object.fromEntries(Object.entries(m).map(([id, v]) => [pickKey(id), v])))} onClose={() => setAsking(null)} />
             )}
-            {tenancy.status === 'failed' && (
+            {(tenancy.status === 'failed' || (tenancy.status === 'ready' && daysUnread)) && (
                 <div className="vacancy-line is-ask" role="status">
-                    <p><strong>เช็กข้อมูลผู้เช่าไม่ได้</strong> ห้องที่ยังไม่บันทึกจะถามก่อนว่ามีผู้เช่าไหม</p>
+                    <p><strong>เช็กข้อมูลผู้เช่าไม่ได้</strong> {daysUnread
+                        ? `หอนี้คิดค่าเช่าตามวันที่อยู่จริง จึงยังบันทึกบิลไม่ได้ เลขที่กรอกไว้ไม่หาย กด "ลองใหม่" แล้วค่อยบันทึก`
+                        : 'ห้องที่ยังไม่บันทึกจะถามก่อนว่ามีผู้เช่าไหม'}</p>
                     <div className="vacancy-actions"><button type="button" className="btn btn-outline btn-sm" onClick={tenancy.reload}>ลองใหม่</button></div>
                 </div>
             )}
@@ -1049,7 +1060,7 @@ export default function MeterRecording({
                             <button
                                 className="btn btn-primary btn-sm"
                                 onClick={() => void handleSaveAll()}
-                                disabled={tenancy.status === 'loading'}
+                                disabled={tenancy.status === 'loading' || daysUnread}
                                 style={{ display: 'inline-flex', alignItems: 'center', gap: '0.375rem', fontWeight: 700 }}
                             >
                                 <Layers size={15} /> บันทึกทั้งหมด ({pendingCount})

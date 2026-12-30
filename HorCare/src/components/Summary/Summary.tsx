@@ -158,7 +158,8 @@ export default function Summary({
         tenants: someWithoutBill && occupancyAccess.tenants,
     });
     // Which rooms had a tenant this month: a bill on an empty room, or an empty room's reading that now needs a bill
-    const tenancy = useMonthTenancy(uid, buildingId, currentMonth, activeRooms.length > 0 && collectionStyleOf(config) === 'monthly');
+    const tenancy = useMonthTenancy(uid, buildingId, currentMonth, activeRooms.length > 0 && collectionStyleOf(config) === 'monthly',
+        !!config.prorate_rent && !!onCreateRentBills);
     const tenancyOf = (roomId: string) => {
         if (tenancy.status !== 'ready') return null;
         const previous = [...bills, ...readings].filter(b => b.room_id === roomId && b.month < currentMonth).sort((a, b) => b.month.localeCompare(a.month))[0];
@@ -418,7 +419,7 @@ export default function Summary({
             </div>
 
             {issuingRent && onCreateRentBills && (
-                <RentBillModal rooms={rooms} bills={[...bills, ...readings]} vacantIds={tenancy.status === 'ready' ? new Set(activeRooms.filter(r => { const d = tenancyOf(r.id); return !!d && d.mode !== 'tenant'; }).map(r => r.id)) : undefined} config={config} month={currentMonth} uid={uid} buildingId={buildingId}
+                <RentBillModal rooms={rooms} bills={[...bills, ...readings]} vacantIds={tenancy.status === 'ready' ? new Set(activeRooms.filter(r => { const d = tenancyOf(r.id); return !!d && d.mode !== 'tenant'; }).map(r => r.id)) : undefined} config={config} month={currentMonth} tenancy={tenancy}
                     unitName={unitName} onCreate={onCreateRentBills} onClose={() => setIssuingRent(false)} />
             )}
 
