@@ -18,6 +18,9 @@ export class ApiError extends Error {
  * re-checks identity, role permissions and property access on every call.
  */
 export async function apiPost<T = unknown>(route: string, body: unknown): Promise<T> {
+  // On a fresh page load Firebase restores the saved sign-in a moment after the first render. A call made on load
+  // (a team member's page reloaded after signing in from LINE) must wait for it, or it fails as signed out.
+  await auth.authStateReady();
   const token = await auth.currentUser?.getIdToken();
   if (!token) throw new ApiError(401, 'unauthenticated');
   const res = await fetch(`/api/${route}`, {
