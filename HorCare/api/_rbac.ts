@@ -6,6 +6,7 @@ import {
     type MemberDoc, type Permission, type Role,
 } from '../src/shared/permissions.js';
 import { grantsOf, type HousekeeperGrant } from '../src/shared/housekeeperRooms.js';
+import { memberPermissions, teamGrantsOf } from './_team-grants.js';
 
 export interface AuthContext {
     uid: string;
@@ -98,8 +99,8 @@ async function authorizeCaller(
         res.status(403).json({ error: 'forbidden' });
         return null;
     }
-    // Recompute from the role rather than trusting the denormalised copy.
-    const permissions = permissionsForRole(member.role);
+    // Recompute from the role and the owner's settings (api/_team-grants.ts) rather than trusting the denormalised copy.
+    const permissions = memberPermissions(member, await teamGrantsOf(ownerUid));
     if (!permissions.includes(opts.permission)) {
         res.status(403).json({ error: 'forbidden' });
         return null;

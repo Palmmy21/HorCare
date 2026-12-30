@@ -1676,6 +1676,9 @@ function App() {
             buildingId={activeBuildingId ?? undefined}
             isPaid={hasPaidSubscription}
             canManage={staffPermissions === null || staffPermissions.includes('room.edit')}
+            canCreate={staffPermissions === null || staffPermissions.includes('room.create')}
+            canDelete={staffPermissions === null}
+            canEditRates={staffPermissions === null || staffPermissions.includes('rates.update')}
             onRequestDelete={staffPermissions === null ? undefined : requestRoomDelete}
           />
         )}

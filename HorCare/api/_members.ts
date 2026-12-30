@@ -1,19 +1,20 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin, db } from './_firebase.js';
-import { authorize } from './_rbac.js';
+import { authorize, type AuthContext } from './_rbac.js';
+import { memberPermissions, saveTeamGrants, syncStoredPermissions, teamGrantsOf } from './_team-grants.js';
 import { requirePlan } from './_plan-gate.js';
 import { writeAudit } from './_audit.js';
 import { cleanPhone } from '../src/shared/leasing.js';
 import { rateLimit, rateLimitBy } from './_abuse-guard.js';
 import { AccountError, createManagedAccount, dropPhoneLogin, indexMember, phoneSignIn, myMemberships, resetManagedPassword, unindexMember, type ManagedMember } from './_member-accounts.js';
 import {
-    ASSIGNABLE_ROLES, isRole, permissionsForRole, type MemberDoc, type Role,
+    ASSIGNABLE_ROLES, cleanPersonalGrants, GRANTABLE_PERMISSIONS, isRole, ROLE_LABELS_TH, type MemberDoc, type Role, type TeamGrants,
 } from '../src/shared/permissions.js';
 
 export const config = { maxDuration: 15 };
 
 interface Body {
-    action?: 'list' | 'add' | 'update' | 'remove' | 'create_account' | 'reset_password' | 'my_memberships' | 'login';
+    action?: 'list' | 'add' | 'update' | 'remove' | 'create_account' | 'reset_password' | 'my_memberships' | 'login' | 'grants_get' | 'grants_set_role' | 'grants_set_member';
     display_name?: string;
     password?: string;
     owner_uid?: string;
@@ -24,6 +25,8 @@ interface Body {
     role?: string;
     property_ids?: unknown;
     status?: 'active' | 'disabled';
+    permissions?: unknown;
+    personal_grants?: unknown;
 }
 
 function parsePropertyIds(value: unknown): string[] | null {
@@ -101,6 +104,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     if (!ctx) return;
     const ownerUid = ctx.ownerUid;
 
+    if (action === 'grants_get' || action === 'grants_set_role' || action === 'grants_set_member') return grants(req, res, ctx, body as unknown as Record<string, unknown>);
+
     // adding someone to the team is a paid-plan feature; listing, changing and removing stay open, so an owner whose
     // plan ended can still tidy the team up
     if ((action === 'create_account' || action === 'add') && !(await requirePlan(res, ownerUid, 'paid'))) return;
@@ -172,7 +177,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             email: target.email ?? email,
             display_name: target.displayName ?? target.email ?? email ?? phone ?? '',
             role,
-            permissions: permissionsForRole(role),
+            permissions: memberPermissions({ role }, await teamGrantsOf(ownerUid)),
             property_ids: propertyIds,
             status: 'active',
             created_at: new Date().toISOString(),
@@ -201,7 +206,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         if (body.role !== undefined) {
             if (!isRole(body.role) || !ASSIGNABLE_ROLES.includes(body.role as Role)) { res.status(400).json({ error: 'invalid_role' }); return; }
             updates.role = body.role as Role;
-            updates.permissions = permissionsForRole(body.role as Role);
+            updates.permissions = memberPermissions({ role: body.role as Role, personal_grants: before.personal_grants }, await teamGrantsOf(ownerUid));
         }
         if (body.property_ids !== undefined) {
             const ids = parsePropertyIds(body.property_ids);
@@ -249,4 +254,71 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
 
     res.status(400).json({ error: 'unknown_action' });
+}
+
+// ── What the owner lets the team do with rooms, rent and rates (src/shared/permissions.ts GRANTABLE_PERMISSIONS) ──
+
+/**
+ *   grants_get                                          → { roles, members: [{ uid, display_name, role, personal_grants }] }
+ *   grants_set_role   { role, permissions }             the grantable permissions switched on for everyone in that role
+ *   grants_set_member { member_uid, personal_grants }   one person's own setting per permission: 'on' | 'off' (absent = as the role)
+ * The owner only, even though member.manage lets the call in. A person's own setting wins over the role's.
+ */
+async function grants(req: VercelRequest, res: VercelResponse, ctx: AuthContext, body: Record<string, unknown>) {
+    if (!ctx.isOwner) { res.status(403).json({ error: 'owner_only' }); return; }
+    const ownerUid = ctx.ownerUid;
+    const current = await teamGrantsOf(ownerUid);
+    const membersCol = db.collection(`users/${ownerUid}/members`);
+    const list = async () => (await membersCol.get()).docs.map(d => d.data() as MemberDoc)
+        .map(m => ({ uid: m.uid, display_name: m.display_name, email: m.email, role: m.role, status: m.status, personal_grants: cleanPersonalGrants(m.personal_grants) }));
+
+    if (body.action === 'grants_get') {
+        res.status(200).json({ roles: current.roles, members: await list(), grantable: GRANTABLE_PERMISSIONS });
+        return;
+    }
+
+    if (body.action === 'grants_set_role') {
+        const role = body.role;
+        if (!isRole(role) || !ASSIGNABLE_ROLES.includes(role as Role) || !Array.isArray(body.permissions)
+            || !body.permissions.every(p => (GRANTABLE_PERMISSIONS as string[]).includes(p as string))) {
+            res.status(400).json({ error: 'invalid_input' });
+            return;
+        }
+        const before = current.roles[role as Role] ?? [];
+        const after = GRANTABLE_PERMISSIONS.filter(p => (body.permissions as string[]).includes(p));
+        const next: TeamGrants = { roles: { ...current.roles, [role as Role]: after } };
+        await saveTeamGrants(ownerUid, next);
+        const synced = await syncStoredPermissions(ownerUid, next);
+        await writeAudit({
+            ownerUid, userId: ctx.uid, userName: ctx.displayName, role: ctx.role,
+            action: 'PERMISSION_CHANGE', resourceType: 'member', resourceId: `role:${role}`,
+            resourceLabel: `ตำแหน่ง ${ROLE_LABELS_TH[role as Role]}`, before: { permissions: before }, after: { permissions: after },
+            note: 'สิทธิ์ห้อง ค่าเช่า ค่าน้ำไฟ ตามตำแหน่ง', req,
+        });
+        res.status(200).json({ ok: true, roles: next.roles, synced });
+        return;
+    }
+
+    // grants_set_member
+    const uid = typeof body.member_uid === 'string' ? body.member_uid : '';
+    const raw = body.personal_grants;
+    if (!uid || uid.includes('/') || !raw || typeof raw !== 'object' || Array.isArray(raw)
+        || !Object.entries(raw as Record<string, unknown>).every(([k, v]) => (GRANTABLE_PERMISSIONS as string[]).includes(k) && (v === 'on' || v === 'off' || v === null))) {
+        res.status(400).json({ error: 'invalid_input' });
+        return;
+    }
+    const ref = membersCol.doc(uid);
+    const snap = await ref.get();
+    if (!snap.exists) { res.status(404).json({ error: 'not_found' }); return; }
+    const m = snap.data() as MemberDoc;
+    const beforeP = cleanPersonalGrants(m.personal_grants);
+    const afterP = cleanPersonalGrants(raw);
+    const permissions = memberPermissions({ role: m.role, personal_grants: afterP }, current);
+    await ref.update({ personal_grants: afterP, permissions });
+    await writeAudit({
+        ownerUid, userId: ctx.uid, userName: ctx.displayName, role: ctx.role,
+        action: 'PERMISSION_CHANGE', resourceType: 'member', resourceId: uid, resourceLabel: m.display_name || m.email,
+        before: { personal_grants: beforeP }, after: { personal_grants: afterP }, note: 'สิทธิ์ห้อง ค่าเช่า ค่าน้ำไฟ รายคน', req,
+    });
+    res.status(200).json({ ok: true, personal_grants: afterP });
 }

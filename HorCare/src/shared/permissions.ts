@@ -92,6 +92,59 @@ export const OWNER_ONLY_BY_DEFAULT: Permission[] = ['room.create', 'room.edit', 
 /** Never given to anyone but the owner, by role or by person. */
 export const NEVER_GRANTED: Permission[] = ['room.delete', 'member.manage'];
 
+/** What the owner may switch on for a role or one person (Security → สมาชิกและสิทธิ์). Deleting rooms is never one. */
+export const GRANTABLE_PERMISSIONS: Permission[] = OWNER_ONLY_BY_DEFAULT.filter(p => !NEVER_GRANTED.includes(p));
+
+export const GRANTABLE_LABELS_TH: Partial<Record<Permission, string>> = {
+  'room.create': 'เพิ่มห้อง',
+  'room.edit': 'แก้ไขห้องและค่าเช่า',
+  'rates.update': 'ตั้งค่าน้ำค่าไฟ',
+};
+
+/** One person's own setting for a grantable permission: 'on' / 'off' win over their role's setting. */
+export type PersonalGrant = 'on' | 'off';
+export type PersonalGrants = Partial<Record<Permission, PersonalGrant>>;
+
+/** The owner's settings per role (users/{owner}/data/team_grants): the grantable permissions switched on for each role. */
+export interface TeamGrants { roles: Partial<Record<Role, Permission[]>> }
+
+export function cleanTeamGrants(raw: unknown): TeamGrants {
+  const roles: Partial<Record<Role, Permission[]>> = {};
+  const r = raw && typeof raw === 'object' ? (raw as { roles?: unknown }).roles : undefined;
+  if (r && typeof r === 'object') {
+    for (const [role, list] of Object.entries(r as Record<string, unknown>)) {
+      if (!isRole(role) || role === 'owner' || !Array.isArray(list)) continue;
+      roles[role] = GRANTABLE_PERMISSIONS.filter(p => list.includes(p));
+    }
+  }
+  return { roles };
+}
+
+export function cleanPersonalGrants(raw: unknown): PersonalGrants {
+  const out: PersonalGrants = {};
+  if (!raw || typeof raw !== 'object') return out;
+  for (const p of GRANTABLE_PERMISSIONS) {
+    const v = (raw as Record<string, unknown>)[p];
+    if (v === 'on' || v === 'off') out[p] = v;
+  }
+  return out;
+}
+
+/**
+ * What a member may do: the role's permissions, plus the grantable ones the owner switched on for the role, where a
+ * person's own setting wins over the role's ('on' gives it even if the role's is off, 'off' takes it away even if the
+ * role's is on). Never more than the grantable list on top of the role; never room.delete or member.manage.
+ */
+export function effectivePermissions(role: Role, roleGrants?: readonly Permission[] | null, personal?: PersonalGrants | null): Permission[] {
+  const out = [...permissionsForRole(role)];
+  if (role === 'owner') return out;
+  for (const p of GRANTABLE_PERMISSIONS) {
+    const own = personal?.[p];
+    if ((own === 'on' || (own !== 'off' && (roleGrants ?? []).includes(p))) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}
+
 /** A room's details and rent: changing any of these needs `room.edit` (firestore.rules roomInfoKeys keeps the same list). */
 export const ROOM_INFO_FIELDS = [
   'room_number', 'room_type', 'rent_amount', 'rent_type', 'deposit_amount', 'common_fee_overrides', 'is_active',
@@ -177,6 +230,8 @@ export interface MemberDoc {
   created_by: string;
   /** True when the owner created the sign-in account for this person (email + password) — see api/_member-accounts.ts. */
   managed?: boolean;
+  /** The owner's own settings for this person (GRANTABLE_PERMISSIONS); they win over the role's. */
+  personal_grants?: PersonalGrants;
   /** Phone number a managed account may also sign in with (set by the owner at creation). */
   phone?: string;
 }

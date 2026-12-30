@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { auth } from '../../firebase/config';
 import {
     ShieldCheck, ScrollText, Users, Search, RefreshCw, Loader2, Download, UserPlus, Trash2, Link2, LifeBuoy,
 } from 'lucide-react';
@@ -16,6 +17,7 @@ import { apiPost, ApiError } from '../../utils/api';
 import { logActivity } from '../../utils/auditLog';
 import LineBindingsTab from './LineBindingsTab';
 import SupportAccessTab from './SupportAccessTab';
+import TeamGrantsPanel from './TeamGrantsPanel';
 import { SUPPORT_AUDIT_ROLE, SUPPORT_AUDIT_ROLE_TH } from '../../shared/supportAccess';
 import { useSecurityAlerts } from '../../hooks/useSecurityAlerts';
 
@@ -278,6 +280,8 @@ function MembersTab({ ownerUid, buildings }: SecurityPageProps) {
             </div>
 
             <AdminAccountForm ownerUid={ownerUid} buildings={buildings} onCreated={() => void load()} />
+
+            {auth.currentUser?.uid === ownerUid && <TeamGrantsPanel key={members?.length ?? 0} ownerUid={ownerUid} />}
 
             <div className="card" style={{ padding: '1rem' }}>
                 <div style={{ fontWeight: 700, marginBottom: '0.625rem', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>

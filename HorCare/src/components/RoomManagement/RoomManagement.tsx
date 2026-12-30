@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { ROOM_RATE_FIELDS } from '../../shared/permissions';
 import RoomDeleteRequests from '../Cleaning/RoomDeleteRequests';
 import toast from 'react-hot-toast';
 import { Plus, Trash2, Edit2, Check, X, Home, Zap, Droplets, Building2, Store, ClipboardList, CalendarDays, CalendarCheck, MessageCircle, Lock, CheckSquare, Square, UserCheck, Search, Filter, Download, Upload, Sparkles, Layers, LayoutGrid } from 'lucide-react';
@@ -36,7 +37,20 @@ interface RoomManagementProps {
      * can only ask to delete a room (`onRequestDelete`, approved by the owner). Default true (the owner's own app).
      */
     canManage?: boolean;
+    /** Add rooms (room.create). Default: as canManage. */
+    canCreate?: boolean;
+    /** Delete rooms: the owner only. Others ask with onRequestDelete. */
+    canDelete?: boolean;
+    /** A room's own rates (rates.update); without it the edit form does not save them. */
+    canEditRates?: boolean;
     onRequestDelete?: (room: Room) => void;
+}
+
+/** Without the right to set rates, a room's own rates are left as they are (firestore.rules refuses them too). */
+function withoutRates(updates: Partial<Room>): Partial<Room> {
+    const out = { ...updates } as Record<string, unknown>;
+    for (const k of ROOM_RATE_FIELDS) delete out[k];
+    return out as Partial<Room>;
 }
 
 export default function RoomManagement({
@@ -55,6 +69,9 @@ export default function RoomManagement({
     buildingId,
     isPaid = false,
     canManage = true,
+    canCreate = canManage,
+    canDelete = canManage,
+    canEditRates = canManage,
     onRequestDelete,
 }: RoomManagementProps) {
     const terms = getWorkspaceTerms(config?.building_type);
@@ -199,7 +216,7 @@ export default function RoomManagement({
                     <p className="page-subtitle">จัดการข้อมูล{terms.unitNamePlural} · อัตราค่าเช่า · มิเตอร์และค่าบริการ</p>
                 </div>
                 <div style={{ display: 'flex', gap: '0.5rem', flexShrink: 0, flexWrap: 'wrap' }}>
-                    {canManage && terms.isMarket && rooms.length === 0 && (
+                    {canCreate && terms.isMarket && rooms.length === 0 && (
                         <button
                             className="btn btn-outline btn-sm"
                             onClick={async () => {
@@ -217,7 +234,7 @@ export default function RoomManagement({
                             <Sparkles size={15} /> สร้าง 10 แผงตัวอย่าง
                         </button>
                     )}
-                    {canManage && onBulkCreate && onSaveConfig && (
+                    {canCreate && onBulkCreate && onSaveConfig && (
                         <button
                             className="btn btn-primary btn-sm"
                             onClick={() => setShowBulk(true)}
@@ -236,7 +253,7 @@ export default function RoomManagement({
                     >
                         <Download size={15} /> Template
                     </button>
-                    {canManage && onBulkCreate && (
+                    {canCreate && canManage && onBulkCreate && (
                         <button
                             className="btn btn-outline btn-sm"
                             onClick={() => setShowImport(true)}
@@ -311,14 +328,14 @@ export default function RoomManagement({
 
             {uid && buildingId && <RoomDeleteRequests uid={uid} buildingId={buildingId} rooms={rooms} unitName={terms.unitName} />}
 
-            {!canManage && (
+            {(!canManage || !canCreate || !canDelete) && (
                 <div className="card mb-6" style={{ fontSize: '0.875rem', color: 'var(--color-text-muted)' }}>
-                    เพิ่ม แก้ไข และลบ{terms.unitName} รวมถึงค่าเช่า ทำได้เฉพาะเจ้าของหอ ถ้าต้องการลบ{terms.unitName} กดปุ่ม "ขอลบ" แล้วรอเจ้าของหออนุมัติ
+                    {!canManage || !canCreate ? `เพิ่ม แก้ไข${terms.unitName} และค่าเช่า ทำได้เฉพาะเจ้าของหอ หรือคนที่เจ้าของหอเปิดสิทธิ์ให้ ` : ''}ลบ{terms.unitName}ได้เฉพาะเจ้าของหอ ถ้าต้องการลบ กดปุ่ม "ขอลบ" แล้วรอเจ้าของหออนุมัติ
                 </div>
             )}
 
             {/* Add Room Form */}
-            {canManage && (
+            {canCreate && (
             <div className="card mb-6">
                 <div className="card-header">
                     <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}><Plus size={16} /> {terms.addUnitLabel}ใหม่</span>
@@ -475,7 +492,7 @@ export default function RoomManagement({
                     <span className="card-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                         <ClipboardList size={18} /> รายการ{terms.unitNamePlural}ทั้งหมด ({rooms.length} {terms.unitName}{isFiltering ? ` — แสดง ${filteredRooms.length}` : ''})
                     </span>
-                    {canManage && selectedRooms.size > 0 && (
+                    {canDelete && selectedRooms.size > 0 && (
                         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
                             <span style={{ fontSize: '0.8125rem', color: 'var(--color-text-muted)' }}>
                                 เลือก {selectedRooms.size} {terms.unitName}
@@ -530,7 +547,7 @@ export default function RoomManagement({
                             <thead>
                                 <tr>
                                     <th style={{ width: '40px', textAlign: 'center' }}>
-                                        {canManage && <button
+                                        {canDelete && <button
                                             onClick={toggleSelectAll}
                                             style={{ background: 'none', border: 'none', cursor: 'pointer', color: isAllSelected ? '#3D8FD6' : 'var(--color-gray-400)', display: 'flex', alignItems: 'center', margin: '0 auto' }}
                                             title={isAllSelected ? 'ยกเลิกทั้งหมด' : 'เลือกทั้งหมด'}
@@ -560,7 +577,7 @@ export default function RoomManagement({
                                         style={selectedRooms.has(room.id) ? { background: 'rgba(61, 143, 214,0.06)' } : undefined}
                                     >
                                         <td style={{ textAlign: 'center' }} onClick={e => e.stopPropagation()}>
-                                            {canManage && <button
+                                            {canDelete && <button
                                                 onClick={() => toggleSelect(room.id)}
                                                 aria-label={selectedRooms.has(room.id) ? 'ยกเลิกเลือก' : 'เลือก'}
                                                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: selectedRooms.has(room.id) ? '#3D8FD6' : 'var(--color-gray-300)', display: 'flex', alignItems: 'center', margin: '0 auto' }}
@@ -677,7 +694,7 @@ export default function RoomManagement({
                                                         <Edit2 size={14} /> แก้ไข
                                                     </button>
                                                     )}
-                                                    {canManage ? (
+                                                    {canDelete ? (
                                                     <button
                                                         className="btn btn-outline btn-sm btn-icon"
                                                         onClick={() => setShowDeleteConfirm(room.id)}
@@ -774,7 +791,7 @@ export default function RoomManagement({
                         rooms={rooms}
                         config={config}
                         commonFees={commonFees}
-                        onSave={onUpdateRoom}
+                        onSave={canEditRates ? onUpdateRoom : (id, updates) => onUpdateRoom(id, withoutRates(updates))}
                         onUnlinkLine={id => onUpdateRoom(id, { line_user_id: '' })}
                         onClose={() => setEditingRoom(null)}
                     />

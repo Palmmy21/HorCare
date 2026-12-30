@@ -18,7 +18,8 @@ import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { admin, db } from './_firebase.js';
 import { writeAudit } from './_audit.js';
 import { liveHousekeeper, ownerLicenseActive } from './_rbac.js';
-import { isRole, permissionsForRole, type MemberDoc } from '../src/shared/permissions.js';
+import { isRole, type MemberDoc } from '../src/shared/permissions.js';
+import { memberPermissions, teamGrantsOf } from './_team-grants.js';
 
 export const config = { maxDuration: 15 };
 
@@ -125,7 +126,7 @@ async function callerFor(req: VercelRequest, res: VercelResponse, ownerUid: stri
 
     const member = (await db.doc(`users/${ownerUid}/members/${decoded.uid}`).get()).data() as MemberDoc | undefined;
     if (!member || member.status !== 'active' || !isRole(member.role)) return forbid();
-    if (!permissionsForRole(member.role).includes('rates.update')) return forbid();
+    if (!memberPermissions(member, await teamGrantsOf(ownerUid)).includes('rates.update')) return forbid();
     const places = Array.isArray(member.property_ids) ? member.property_ids : [];
     if (!places.includes('*') && !places.includes(buildingId)) return forbid();
     return { uid: decoded.uid, name, role: member.role };

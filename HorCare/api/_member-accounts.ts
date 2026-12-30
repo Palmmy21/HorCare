@@ -11,7 +11,8 @@
  */
 import { admin, db } from './_firebase.js';
 import { effectiveLicense } from '../src/shared/trial.js';
-import { ASSIGNABLE_ROLES, isRole, permissionsForRole, type MemberDoc, type Role } from '../src/shared/permissions.js';
+import { ASSIGNABLE_ROLES, isRole, type MemberDoc, type Role } from '../src/shared/permissions.js';
+import { memberPermissions, teamGrantsOf } from './_team-grants.js';
 import { cleanPhone } from '../src/shared/leasing.js';
 
 export class AccountError extends Error {
@@ -88,8 +89,8 @@ export async function myMemberships(uid: string): Promise<Membership[]> {
         const profile = (await db.doc(`users/${owner}`).get()).data() as { display_name?: string; license?: string; access_until?: number; trial_until?: number } | undefined;
         out.push({
             owner_uid: owner, owner_name: profile?.display_name ?? '', role: m.role,
-            // recomputed from the role, never trusted from the stored copy
-            permissions: permissionsForRole(m.role), property_ids: m.property_ids, managed: m.managed === true,
+            // recomputed from the role and the owner's settings, never trusted from the stored copy
+            permissions: memberPermissions(m, await teamGrantsOf(owner)), property_ids: m.property_ids, managed: m.managed === true,
             license: effectiveLicense(profile), access_until: profile?.access_until ?? 0,
         });
     }
@@ -121,7 +122,7 @@ export async function createManagedAccount(owner: string, createdBy: string, inp
     const created = await admin.auth().createUser({ email, password: input.password as string, displayName: name, emailVerified: true });
     const now = new Date().toISOString();
     const member: ManagedMember = {
-        uid: created.uid, email, display_name: name, role, permissions: permissionsForRole(role), property_ids: propertyIds,
+        uid: created.uid, email, display_name: name, role, permissions: memberPermissions({ role }, await teamGrantsOf(owner)), property_ids: propertyIds,
         status: 'active', created_at: now, created_by: createdBy, managed: true, ...(phone ? { phone } : {}),
     };
     await db.doc(`users/${created.uid}`).set({
