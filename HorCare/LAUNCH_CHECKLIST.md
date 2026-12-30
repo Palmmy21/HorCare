@@ -150,6 +150,16 @@ curl -X POST https://[domain]/api/remind-bills \
 ```
 ผลลัพธ์ที่ถูกต้อง: ✅ response ok:true และลูกหอที่มีบิลค้างได้รับข้อความ
 
+### 5.6.1 ส่งบิลอัตโนมัติ (ทดสอบ manual)
+> คำสั่งนี้ส่ง LINE ถึงผู้เช่าจริงของทุกสาขาที่เปิดไว้และถึงวันส่งวันนี้ ให้ทดสอบกับสาขาทดสอบเท่านั้น
+```
+curl https://[domain]/api/auto-send-bills \
+  -H "Authorization: Bearer [CRON_SECRET]"
+
+ดู response: { "ok": true, "branches": N, "sent": N, "failed": N, "unfinished": 0 }
+```
+ผลลัพธ์ที่ถูกต้อง: ✅ สาขาที่ยังไม่ได้เปิดไม่ส่งอะไร (branches: 0) และรันซ้ำแล้ว sent เป็น 0
+
 ### 5.7 Monthly Report PDF
 ```
 1. หน้าสรุป → กด "สรุปรายเดือน"

@@ -7,7 +7,7 @@
 import type { Permission } from './permissions.js';
 
 export const ALERT_TYPES = [
-    'staff_link', 'line_request', 'maintenance', 'cleaning', 'job_status', 'help_request', 'chat', 'booking', 'payment', 'stock', 'monthly_summary',
+    'staff_link', 'line_request', 'maintenance', 'cleaning', 'job_status', 'help_request', 'chat', 'booking', 'payment', 'stock', 'monthly_summary', 'auto_bills',
     'shop_closure', 'walk_in', 'room_request',
 ] as const;
 export type AlertType = (typeof ALERT_TYPES)[number];
@@ -66,6 +66,10 @@ export const ALERT_INFO: Record<AlertType, AlertInfo> = {
     monthly_summary: {
         label: 'ยอดรายเดือน', hint: 'สรุปยอดเก็บเงินของเดือนที่ผ่านมา ทุกวันที่ 1',
         permissions: ['finance.read'], url: '/?view=summary',
+    },
+    auto_bills: {
+        label: 'ผลส่งบิลอัตโนมัติ', hint: 'วันส่งบิลที่ตั้งไว้: ส่งกี่ห้อง ห้องไหนยังไม่ได้จดมิเตอร์หรือส่งไม่ได้',
+        permissions: ['payment.update'], url: '/?view=summary',
     },
     shop_closure: {
         label: 'ร้านค้าแจ้งหยุด', hint: 'พ่อค้าแม่ค้าแจ้งหยุดขายทาง LINE หรือหน้าร้านค้า — วันนั้นไม่เก็บค่าแผง',

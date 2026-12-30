@@ -54,7 +54,7 @@ async function resolveSlug(slug: unknown): Promise<{ owner: string; buildingId: 
 }
 
 /** Leases and reservations from the leasing module; empty when it is not set up (profiles still decide). */
-async function leasingFacts(owner: string, buildingId: string): Promise<{ leases: LeaseFacts[]; reservations: ReservationFacts[] }> {
+export async function leasingFacts(owner: string, buildingId: string): Promise<{ leases: LeaseFacts[]; reservations: ReservationFacts[] }> {
     try {
         const sb = supabase();
         const [leases, reservations] = await Promise.all([

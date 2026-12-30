@@ -138,7 +138,8 @@ export async function getLineContent(messageId: string, maxBytes: number, opts: 
     }
 }
 
-export async function linePush(to: string, messages: object[], token: string | undefined = residentLineToken()): Promise<void> {
+/** opts.retryKey (a UUID): LINE delivers requests with the same key once in 24 hours and answers 409 to the rest. */
+export async function linePush(to: string, messages: object[], token: string | undefined = residentLineToken(), opts: { retryKey?: string } = {}): Promise<void> {
     if (!token) return;
 
     // ยิงพร้อม retry สั้นๆ เมื่อโดน rate-limit (429) — ตอน 1000 หอบิลจะไม่หายเงียบ.
@@ -147,10 +148,13 @@ export async function linePush(to: string, messages: object[], token: string | u
     for (let attempt = 0; attempt < 3; attempt++) {
         const res = await fetch('https://api.line.me/v2/bot/message/push', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, ...(opts.retryKey ? { 'X-Line-Retry-Key': opts.retryKey } : {}) },
             body: JSON.stringify({ to, messages }),
+            // with a key a send that hangs can be given up and tried again safely
+            ...(opts.retryKey ? { signal: AbortSignal.timeout(10_000) } : {}),
         });
         if (res.ok) return;
+        if (res.status === 409 && opts.retryKey) return; // this very message was accepted before
 
         // 429 = rate-limit, 5xx = LINE ขัดข้องชั่วคราว → รอแล้วลองใหม่
         const retryable = res.status === 429 || res.status >= 500;

@@ -10,9 +10,11 @@ export const sentPatch = (total: unknown) => ({
     line_send_status: 'sent',
     line_send_error: del(),
     line_send_attempted_at: del(),
+    line_send_lock_at: del(),
 });
 export const missPatch = (status: 'failed' | 'not_linked', error?: string) => ({
     line_send_status: status,
     line_send_attempted_at: new Date().toISOString(),
+    line_send_lock_at: del(),
     ...(error ? { line_send_error: error.slice(0, 160) } : { line_send_error: del() }),
 });

@@ -64,6 +64,8 @@ async function dispatch(route: string | undefined, req: VercelRequest, res: Verc
         case 'tenant-link': return tenantLinkHandler(req, res);
         case 'portal': return (await import('./_portal.js')).default(req, res);
         case 'housekeepers': return (await import('./_housekeepers.js')).default(req, res);
+        case 'auto-bills': return (await import('./_auto-bills.js')).default(req, res);
+        case 'auto-send-bills': return (await import('./_auto-send-bills.js')).default(req, res);
         case 'rates': return (await import('./_rates.js')).default(req, res);
         case 'housekeeper-rooms': return (await import('./_housekeeper-rooms.js')).default(req, res);
         case 'auto-post': return autoPostHandler(req, res);
